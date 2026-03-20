@@ -55,7 +55,16 @@ Preferred communication style: Simple, everyday language.
 - SKU management recommendations
 - Predictive insights for inventory optimization
 
-### 6. Model Management (pages/05_Model_Management.py)
+### 6. SKU Daily Forecast (pages/06_SKU_Daily_Forecast.py)
+- Date picker to select any forecasted date
+- SKU-level breakdown table with predicted sales & units for the selected day
+- Filter by category and region
+- Excel export with two sheets: SKU list + summary metadata
+- Category fluctuation charts (stacked area, pie, horizontal bar) for next 7 or 30 days
+- Top-SKU drill-down chart within any selected category
+- Category-level Excel export with pivot table by date
+
+### 7. Model Management (pages/05_Model_Management.py)
 - Full model version registry with metadata and metrics history
 - Load any saved version back into the active session
 - Side-by-side comparison of two model versions (R², MAE, RMSE, CV)

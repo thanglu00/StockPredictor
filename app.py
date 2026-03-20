@@ -49,6 +49,8 @@ def main():
     st.sidebar.page_link("pages/02_Inventory_Dashboard.py", label="📊 Inventory Dashboard")
     st.sidebar.page_link("pages/03_ML_Forecasting.py", label="🤖 ML Forecasting")
     st.sidebar.page_link("pages/04_Demand_Predictions.py", label="🔮 Demand Predictions")
+    st.sidebar.page_link("pages/06_SKU_Daily_Forecast.py", label="📅 SKU Daily Forecast")
+    st.sidebar.page_link("pages/05_Model_Management.py", label="🗂️ Model Management")
     
     # Main dashboard overview
     col1, col2, col3, col4 = st.columns(4)

@@ -55,10 +55,18 @@ Preferred communication style: Simple, everyday language.
 - SKU management recommendations
 - Predictive insights for inventory optimization
 
-### 6. Utility Classes
+### 6. Model Management (pages/05_Model_Management.py)
+- Full model version registry with metadata and metrics history
+- Load any saved version back into the active session
+- Side-by-side comparison of two model versions (R², MAE, RMSE, CV)
+- Performance trend charts across all training iterations
+- Delete old versions from disk and registry
+
+### 7. Utility Classes
 - **DataProcessor**: Handles data cleaning, standardization, and feature engineering
 - **MLForecaster**: Manages machine learning model training, evaluation, and prediction
 - **DashboardVisualizations**: Provides standardized chart creation with consistent styling
+- **model_registry**: Persistent model versioning, save/load/compare/delete operations
 
 ## Data Flow
 

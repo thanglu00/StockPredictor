@@ -19,9 +19,9 @@ st.markdown("Real-time inventory overview with key performance indicators and an
 # Initialize visualizations
 viz = DashboardVisualizations()
 
-# Check if data is available
-if st.session_state.sales_data is None:
-    st.error("❌ No sales data available. Please upload data first.")
+from utils.onboarding import require, show_progress_bar
+show_progress_bar()
+if not require(["data"]):
     st.stop()
 
 sales_data = st.session_state.sales_data

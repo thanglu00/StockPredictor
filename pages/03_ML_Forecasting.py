@@ -23,9 +23,9 @@ st.set_page_config(
 st.title("🤖 Machine Learning Forecasting")
 st.markdown("Build and train ML models for demand forecasting and inventory optimization")
 
-# Check if data is available
-if st.session_state.sales_data is None:
-    st.error("❌ No sales data available. Please upload data first.")
+from utils.onboarding import require, show_progress_bar
+show_progress_bar()
+if not require(["data"]):
     st.stop()
 
 # ── Load saved model (optional) ──────────────────────────────────────────────

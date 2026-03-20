@@ -17,18 +17,9 @@ st.set_page_config(
 st.title("📅 SKU Daily Forecast Review")
 st.markdown("Chọn ngày để xem dự đoán chi tiết từng SKU và biến động danh mục hàng hoá.")
 
-# ── Guard: cần model + forecast + sales data ──────────────────────────────────
-missing = []
-if st.session_state.get("ml_model") is None:
-    missing.append("model ML (trang ML Forecasting)")
-if st.session_state.get("sales_data") is None:
-    missing.append("dữ liệu bán hàng (trang Data Upload)")
-if st.session_state.get("forecasts") is None:
-    missing.append("dự đoán tổng (trang ML Forecasting → Generate Forecast)")
-
-if missing:
-    for m in missing:
-        st.error(f"❌ Thiếu {m}")
+from utils.onboarding import require, show_progress_bar
+show_progress_bar()
+if not require(["data", "model", "forecast"]):
     st.stop()
 
 sales_data: pd.DataFrame = st.session_state.sales_data.copy()

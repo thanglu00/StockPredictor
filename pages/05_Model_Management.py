@@ -13,13 +13,24 @@ st.set_page_config(
 )
 
 st.title("🗂️ Model Management")
-st.markdown("View, compare, and manage all saved ML model versions. Load any previous version to use for forecasting.")
+st.markdown("Xem, so sánh và quản lý các phiên bản mô hình ML đã lưu.")
+
+from utils.onboarding import show_progress_bar
+show_progress_bar()
 
 # ── Registry overview ─────────────────────────────────────────────────────────
 models = model_registry.list_models()
 
 if not models:
-    st.info("No saved models yet. Train your first model on the **ML Forecasting** page.")
+    with st.container(border=True):
+        c1, c2, c3 = st.columns([0.07, 0.73, 0.20])
+        with c1:
+            st.markdown("## 🤖")
+        with c2:
+            st.markdown("**Chưa có model nào được lưu.**")
+            st.caption("Huấn luyện mô hình đầu tiên trên trang ML Forecasting, sau đó quay lại đây để quản lý.")
+        with c3:
+            st.page_link("pages/03_ML_Forecasting.py", label="Đi tới →")
     st.stop()
 
 active_version = model_registry.get_active_version()

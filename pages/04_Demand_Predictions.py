@@ -17,13 +17,9 @@ st.set_page_config(
 st.title("🔮 Demand Predictions & SKU Management")
 st.markdown("Predictive insights for outbound SKU handling and demand spike management")
 
-# Check if model and forecasts are available
-if 'ml_model' not in st.session_state:
-    st.error("❌ No trained ML model available. Please train a model first in the ML Forecasting page.")
-    st.stop()
-
-if 'forecasts' not in st.session_state:
-    st.error("❌ No forecasts available. Please generate forecasts first in the ML Forecasting page.")
+from utils.onboarding import require, show_progress_bar
+show_progress_bar()
+if not require(["data", "model", "forecast"]):
     st.stop()
 
 # Get data

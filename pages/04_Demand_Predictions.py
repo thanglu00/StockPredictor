@@ -14,8 +14,12 @@ st.set_page_config(
     layout="wide"
 )
 
-st.title("🔮 Demand Predictions & SKU Management")
-st.markdown("Predictive insights for outbound SKU handling and demand spike management")
+from utils.auth import require_login, require_role
+if not require_login(): st.stop()
+if not require_role(["manager", "analyst", "viewer", "admin"]): st.stop()
+
+st.title("🔮 Dự đoán nhu cầu & Quản lý SKU")
+st.markdown("Phân tích spike nhu cầu và khuyến nghị xử lý SKU đầu ra.")
 
 from utils.onboarding import require, show_progress_bar
 show_progress_bar()

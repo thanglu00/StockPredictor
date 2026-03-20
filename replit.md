@@ -2,7 +2,7 @@
 
 ## Overview
 
-This is a comprehensive Warehouse Management System (WMS) built with Streamlit that integrates machine learning forecasting capabilities with inventory control and analytics. The system provides a web-based interface for data upload, inventory dashboard visualization, ML-powered demand forecasting, and predictive analytics for SKU management.
+This is a comprehensive Warehouse Management System (WMS) built with Streamlit, featuring role-based authentication, ML-powered demand forecasting, inventory optimization, what-if simulation, and a full audit trail. Designed for thesis presentation with a professional multi-user interface.
 
 ## User Preferences
 

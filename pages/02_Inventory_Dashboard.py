@@ -13,10 +13,13 @@ st.set_page_config(
     layout="wide"
 )
 
-st.title("📊 Inventory Dashboard")
-st.markdown("Real-time inventory overview with key performance indicators and analytics")
+from utils.auth import require_login, require_role
+if not require_login(): st.stop()
+if not require_role(["manager", "analyst", "viewer", "admin"]): st.stop()
 
-# Initialize visualizations
+st.title("📊 Inventory Dashboard")
+st.markdown("Tổng quan tồn kho theo thời gian thực với KPI và biểu đồ phân tích.")
+
 viz = DashboardVisualizations()
 
 from utils.onboarding import require, show_progress_bar

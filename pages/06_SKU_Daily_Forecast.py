@@ -14,6 +14,10 @@ st.set_page_config(
     layout="wide"
 )
 
+from utils.auth import require_login, require_role, audit
+if not require_login(): st.stop()
+if not require_role(["manager", "analyst", "viewer", "admin"]): st.stop()
+
 st.title("📅 SKU Daily Forecast Review")
 st.markdown("Chọn ngày để xem dự đoán chi tiết từng SKU và biến động danh mục hàng hoá.")
 

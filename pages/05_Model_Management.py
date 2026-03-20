@@ -12,6 +12,10 @@ st.set_page_config(
     layout="wide"
 )
 
+from utils.auth import require_login, require_role, audit
+if not require_login(): st.stop()
+if not require_role(["analyst", "admin"]): st.stop()
+
 st.title("🗂️ Model Management")
 st.markdown("Xem, so sánh và quản lý các phiên bản mô hình ML đã lưu.")
 

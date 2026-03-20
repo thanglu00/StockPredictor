@@ -20,8 +20,12 @@ st.set_page_config(
     layout="wide"
 )
 
+from utils.auth import require_login, require_role, audit
+if not require_login(): st.stop()
+if not require_role(["analyst", "admin"]): st.stop()
+
 st.title("🤖 Machine Learning Forecasting")
-st.markdown("Build and train ML models for demand forecasting and inventory optimization")
+st.markdown("Huấn luyện và đánh giá mô hình ML để dự báo nhu cầu và tối ưu tồn kho.")
 
 from utils.onboarding import require, show_progress_bar
 show_progress_bar()

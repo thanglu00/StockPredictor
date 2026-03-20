@@ -2,16 +2,17 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from utils.data_processor import DataProcessor
+from utils.auth import require_login, require_role, audit
+from utils.onboarding import show_progress_bar
 import io
 
-st.set_page_config(
-    page_title="Data Upload - WMS",
-    page_icon="📁",
-    layout="wide"
-)
+st.set_page_config(page_title="Data Upload - WMS", page_icon="📁", layout="wide")
+if not require_login(): st.stop()
+if not require_role(["analyst", "admin"]): st.stop()
+show_progress_bar()
 
-st.title("📁 Data Upload & Processing")
-st.markdown("Upload your sales data and product metadata files to get started.")
+st.title("📁 Tải dữ liệu & Tiền xử lý")
+st.markdown("Upload file dữ liệu bán hàng và thông tin sản phẩm để bắt đầu phân tích.")
 
 # Initialize data processor
 data_processor = DataProcessor()

@@ -1,0 +1,320 @@
+Hãy tạo cho tôi một web app full-stack phục vụ luận văn tốt nghiệp về dự báo nhu cầu SKU và hỗ trợ quản lý vận hành kho.
+
+## 1. Mục tiêu hệ thống
+Xây dựng một website cho phép:
+- quản lý người dùng theo role
+- upload dữ liệu lịch sử bán hàng / xuất kho / tồn kho
+- train mô hình machine learning / time series để dự báo nhu cầu SKU trong tương lai
+- cho phép người dùng dự đoán theo ngày / tuần / tháng
+- hỗ trợ vận hành kho bằng các gợi ý như nhập thêm hàng, cảnh báo sắp thiếu hàng, cảnh báo tồn dư
+- lưu version model sau mỗi lần retrain
+- so sánh các model để chọn model tốt nhất
+- hiển thị dashboard trực quan để phục vụ bảo vệ luận văn
+
+Website cần có giao diện hiện đại, dễ demo, thể hiện rõ giá trị thực tiễn cho quản lý kho và vận hành.
+
+## 2. Công nghệ đề xuất
+- Frontend: React + Vite + TailwindCSS + shadcn/ui
+- Backend: FastAPI hoặc Flask
+- Database: SQLite
+- ML/Forecasting: pandas, numpy, scikit-learn, statsmodels, joblib
+- Biểu đồ: Recharts hoặc Chart.js
+
+Nếu có thể, hỗ trợ thêm Prophet hoặc XGBoost, nhưng nếu khó thì ưu tiên phiên bản chạy ổn định trước.
+
+## 3. Vai trò người dùng
+Hệ thống có ít nhất 4 role:
+
+1. Admin
+- quản lý user
+- gán role
+- xem toàn bộ dataset, model, lịch sử train, lịch sử dự báo
+- chọn model active cho production
+
+2. Data Analyst / Data Scientist
+- upload dữ liệu lịch sử
+- tiền xử lý dữ liệu
+- train model dự báo
+- so sánh model
+- đánh giá độ chính xác
+- đề xuất model tốt nhất
+
+3. Warehouse Manager / Operations Manager
+- xem dashboard vận hành
+- chạy dự báo nhu cầu SKU theo ngày / tuần / tháng
+- xem cảnh báo tồn kho
+- xem khuyến nghị nhập hàng
+- xem báo cáo
+
+4. Viewer / Business User
+- xem dashboard
+- chạy dự báo cơ bản bằng model active
+- xem lịch sử dự báo
+
+## 4. Bài toán nghiệp vụ chính
+Hệ thống không chỉ dự đoán SKU, mà phải hỗ trợ bài toán vận hành kho:
+- dự báo nhu cầu từng SKU trong tương lai
+- dự báo theo horizon:
+  - 7 ngày tới
+  - 30 ngày tới
+  - theo tuần tới
+  - theo tháng tới
+- giúp xác định SKU nào nên nhập thêm
+- cảnh báo SKU có nguy cơ hết hàng
+- cảnh báo SKU tồn kho cao nhưng nhu cầu thấp
+- hỗ trợ ra quyết định cho quản lý kho
+
+## 5. Dữ liệu đầu vào
+Hệ thống cho phép upload file CSV/XLSX chứa dữ liệu như:
+- date
+- sku
+- quantity_sold hoặc quantity_out
+- current_stock
+- inbound_quantity
+- outbound_quantity
+- warehouse_location
+- category
+- price
+- promotion_flag
+- holiday_flag
+- lead_time_days
+
+Cần cho phép người dùng map cột dữ liệu nếu tên cột thực tế khác nhau.
+
+## 6. Chức năng chính
+
+### 6.1. Upload và quản lý dataset
+- Upload CSV/XLSX
+- Preview dữ liệu
+- Hiển thị số dòng, số cột, kiểu dữ liệu, missing values
+- Kiểm tra dữ liệu hợp lệ
+- Mapping cột cho các trường quan trọng:
+  - ngày
+  - SKU
+  - số lượng bán / xuất
+  - tồn kho hiện tại
+- Lưu lịch sử dataset version
+- So sánh dataset mới và cũ
+
+### 6.2. Train model dự báo
+Cho phép train nhiều loại model để dự báo nhu cầu SKU:
+- Random Forest Regressor
+- XGBoost Regressor hoặc Gradient Boosting Regressor
+- Linear Regression
+- Decision Tree Regressor
+- mô hình time series đơn giản:
+  - moving average baseline
+  - exponential smoothing
+  - ARIMA hoặc SARIMA nếu triển khai được
+
+Hệ thống cần hỗ trợ 2 hướng:
+1. Forecast toàn cục cho nhiều SKU
+2. Forecast riêng theo từng SKU
+
+Tiền xử lý cần có:
+- xử lý missing values
+- tạo feature thời gian:
+  - day
+  - week
+  - month
+  - day of week
+  - is_weekend
+- lag features:
+  - demand ngày trước
+  - demand tuần trước
+  - rolling mean
+- encode categorical features
+- scaling nếu cần
+
+### 6.3. Dự báo tương lai theo ngày / tuần / tháng
+Người dùng có thể:
+- chọn SKU hoặc nhiều SKU
+- chọn khoảng thời gian dự báo:
+  - ngày tới
+  - tuần tới
+  - tháng tới
+- chọn horizon:
+  - 7 ngày
+  - 14 ngày
+  - 30 ngày
+  - 12 tuần
+  - 3 tháng
+- chọn model active hoặc model cụ thể
+
+Kết quả trả về:
+- nhu cầu dự báo theo từng mốc thời gian
+- tổng nhu cầu dự báo
+- biểu đồ forecast
+- confidence interval nếu có thể
+- bảng chi tiết để export CSV
+
+### 6.4. Dự đoán phục vụ vận hành kho
+Từ kết quả forecast, hệ thống phải tạo các chỉ số hỗ trợ vận hành:
+- projected stock = tồn kho hiện tại - nhu cầu dự báo + inbound dự kiến
+- số ngày còn hàng dự kiến
+- reorder suggestion
+- safety stock recommendation
+- risk level: Low / Medium / High
+
+Cần có cảnh báo:
+- sắp hết hàng
+- có nguy cơ out-of-stock
+- tồn kho dư thừa
+- SKU bán chậm
+
+### 6.5. Model registry và versioning
+Sau mỗi lần retrain:
+- lưu model version mới
+- lưu file model vào thư mục models/
+- lưu metadata:
+  - model name
+  - thuật toán
+  - version
+  - train date
+  - trained by
+  - dataset used
+  - features used
+  - forecast horizon supported
+  - metrics
+  - note
+- trạng thái model:
+  - Draft
+  - Candidate
+  - Production
+  - Archived
+- cho phép set model Production
+- cho phép rollback model cũ
+
+### 6.6. So sánh model
+Hiển thị bảng và biểu đồ so sánh model theo các metric phù hợp với forecasting:
+- MAE
+- RMSE
+- MAPE
+- R2
+- training time
+- prediction time
+
+Highlight model tốt nhất.
+Cho phép người dùng chọn model nào để chạy production forecast.
+
+### 6.7. Dashboard trực quan
+Dashboard phải đẹp và phù hợp để trình bày luận văn.
+
+Hiển thị:
+- tổng số SKU
+- tổng số dataset
+- tổng số model đã train
+- model production hiện tại
+- tổng số lần forecast
+- số SKU có nguy cơ thiếu hàng
+- số SKU tồn dư
+
+Biểu đồ:
+- line chart nhu cầu thực tế vs dự báo
+- bar chart so sánh MAE/RMSE/MAPE giữa các model
+- pie chart phân bố SKU theo nhóm rủi ro
+- line chart xu hướng demand theo thời gian
+- bar chart top SKU có nhu cầu tăng mạnh
+- bar chart top SKU có nguy cơ hết hàng
+- heatmap hoặc bảng màu cho mức độ rủi ro tồn kho
+
+## 7. Tính năng nâng cao để tăng điểm khi bảo vệ luận văn
+
+### 7.1. Inventory recommendation engine
+Tạo module gợi ý vận hành kho:
+- SKU nào cần nhập thêm ngay
+- SKU nào nên giảm nhập
+- SKU nào tồn kho cao bất thường
+- số lượng đề xuất nhập thêm dựa trên forecast và safety stock
+
+### 7.2. What-if simulation
+Cho phép người dùng mô phỏng:
+- nếu nhu cầu tăng 10% thì tồn kho thay đổi thế nào
+- nếu lead time tăng thì có nguy cơ hết hàng không
+- nếu chạy promotion thì forecast thay đổi ra sao
+
+### 7.3. Explainability
+- feature importance
+- top yếu tố ảnh hưởng đến forecast
+- giải thích ngắn cho từng SKU forecast
+
+### 7.4. Data drift
+- so sánh dữ liệu mới với dữ liệu train
+- cảnh báo nếu phân phối demand thay đổi lớn
+
+### 7.5. Audit log
+Lưu tất cả thao tác:
+- ai upload dữ liệu
+- ai train model
+- ai đổi model production
+- ai chạy forecast
+- ai export báo cáo
+
+### 7.6. Report page / export report
+Tạo báo cáo tổng hợp gồm:
+- dataset summary
+- model performance
+- forecast summary
+- inventory risks
+- recommendation
+- charts
+- kết luận ngắn
+
+Có thể export HTML hoặc PDF.
+
+## 8. Giao diện
+Thiết kế giao diện hiện đại, chuyên nghiệp, dễ demo:
+- sidebar rõ ràng
+- dashboard đẹp
+- có cards, tables, charts
+- có loading, empty state, alerts, toasts
+- responsive cơ bản
+
+Menu:
+- Dashboard
+- Users & Roles
+- Datasets
+- Train Forecast Model
+- Compare Models
+- Model Registry
+- Forecast Demand
+- Inventory Recommendations
+- Reports
+- Audit Logs
+- Settings
+
+## 9. API backend cần có
+- auth/login
+- auth/me
+- users CRUD
+- datasets upload/list/detail
+- training/start
+- training/history
+- models/list
+- models/compare
+- models/set-production
+- models/detail
+- forecast/by-sku
+- forecast/bulk
+- inventory/recommendations
+- dashboard/summary
+- reports/summary
+- logs/list
+
+## 10. Yêu cầu code
+- sinh toàn bộ source code frontend + backend
+- có seed data và demo accounts
+- có README hướng dẫn chạy
+- có cấu trúc thư mục rõ ràng
+- code dễ hiểu, dễ demo
+- ứng dụng chạy local được ngay
+- ưu tiên MVP ổn định trước, sau đó bổ sung tính năng nâng cao
+
+## 11. Kết quả mong muốn
+Tạo một hệ thống web hoàn chỉnh cho luận văn với trọng tâm:
+- dự báo nhu cầu SKU theo ngày / tuần / tháng
+- hỗ trợ quản lý vận hành kho
+- lưu version model
+- so sánh model
+- dashboard trực quan
+- recommendation hỗ trợ nhập hàng / quản lý tồn kho

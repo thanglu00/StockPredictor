@@ -1,0 +1,51 @@
+[
+  {
+    "timestamp": "2026-03-20T03:52:43",
+    "username": "admin",
+    "role": "admin",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-20T03:53:39",
+    "username": "admin",
+    "role": "admin",
+    "action": "REPORT",
+    "detail": "Xu\u1ea5t b\u00e1o c\u00e1o t\u1ed5ng h\u1ee3p"
+  },
+  {
+    "timestamp": "2026-03-20T03:57:39",
+    "username": "manager",
+    "role": "manager",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-20T03:58:22",
+    "username": "manager",
+    "role": "manager",
+    "action": "REPORT",
+    "detail": "Xu\u1ea5t b\u00e1o c\u00e1o t\u1ed5ng h\u1ee3p"
+  },
+  {
+    "timestamp": "2026-03-20T03:58:51",
+    "username": "manager",
+    "role": "manager",
+    "action": "REPORT",
+    "detail": "Xu\u1ea5t b\u00e1o c\u00e1o t\u1ed5ng h\u1ee3p"
+  },
+  {
+    "timestamp": "2026-03-20T04:19:46",
+    "username": "viewer",
+    "role": "viewer",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-23T16:26:31",
+    "username": "admin",
+    "role": "admin",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  }
+]

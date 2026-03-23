@@ -1,0 +1,30 @@
+[
+  {
+    "username": "admin",
+    "password": "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9",
+    "role": "admin",
+    "name": "Administrator",
+    "email": "admin@wms.local"
+  },
+  {
+    "username": "analyst",
+    "password": "20249749412d73a3f5799f6f1dcf910e7b4aa3ce4de133b1f8a63c044792a4e9",
+    "role": "analyst",
+    "name": "Data Analyst",
+    "email": "analyst@wms.local"
+  },
+  {
+    "username": "manager",
+    "password": "866485796cfa8d7c0cf7111640205b83076433547577511d81f8030ae99ecea5",
+    "role": "manager",
+    "name": "Warehouse Manager",
+    "email": "manager@wms.local"
+  },
+  {
+    "username": "viewer",
+    "password": "65375049b9e4d7cad6c9ba286fdeb9394b28135a3e84136404cfccfdcc438894",
+    "role": "viewer",
+    "name": "Viewer",
+    "email": "viewer@wms.local"
+  }
+]

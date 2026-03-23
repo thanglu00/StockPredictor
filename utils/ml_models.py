@@ -21,6 +21,25 @@ from datetime import datetime, timedelta
 import warnings
 warnings.filterwarnings('ignore')
 
+# Optional boosting libraries — imported lazily so missing installs don't crash
+try:
+    import xgboost as xgb
+    _HAS_XGB = True
+except ImportError:
+    _HAS_XGB = False
+
+try:
+    import lightgbm as lgb
+    _HAS_LGB = True
+except ImportError:
+    _HAS_LGB = False
+
+try:
+    import catboost as cb
+    _HAS_CB = True
+except ImportError:
+    _HAS_CB = False
+
 
 # =============================================================================
 # ORIGINAL MLForecaster (kept for backward compat with model registry)
@@ -332,6 +351,9 @@ class PromoForecaster:
     CLS_ALGORITHMS = [
         'Random Forest',
         'Gradient Boosting',
+        'XGBoost',
+        'LightGBM',
+        'CatBoost',
         'Extra Trees',
         'AdaBoost',
         'Bagging',
@@ -342,6 +364,9 @@ class PromoForecaster:
     REG_ALGORITHMS = [
         'Random Forest',
         'Gradient Boosting',
+        'XGBoost',
+        'LightGBM',
+        'CatBoost',
         'Extra Trees',
         'AdaBoost',
         'Bagging',
@@ -363,6 +388,32 @@ class PromoForecaster:
         elif algorithm == 'Gradient Boosting':
             return GradientBoostingClassifier(
                 n_estimators=100, max_depth=5, learning_rate=0.1, random_state=42
+            )
+        elif algorithm == 'XGBoost':
+            if not _HAS_XGB:
+                raise ImportError("xgboost not installed")
+            return xgb.XGBClassifier(
+                n_estimators=200, max_depth=6, learning_rate=0.05,
+                subsample=0.8, colsample_bytree=0.8,
+                eval_metric='logloss',
+                random_state=42, n_jobs=-1, verbosity=0
+            )
+        elif algorithm == 'LightGBM':
+            if not _HAS_LGB:
+                raise ImportError("lightgbm not installed")
+            return lgb.LGBMClassifier(
+                n_estimators=200, max_depth=6, learning_rate=0.05,
+                subsample=0.8, colsample_bytree=0.8,
+                class_weight='balanced',
+                random_state=42, n_jobs=-1, verbose=-1
+            )
+        elif algorithm == 'CatBoost':
+            if not _HAS_CB:
+                raise ImportError("catboost not installed")
+            return cb.CatBoostClassifier(
+                iterations=200, depth=6, learning_rate=0.05,
+                auto_class_weights='Balanced',
+                random_seed=42, verbose=0
             )
         elif algorithm == 'Extra Trees':
             return ExtraTreesClassifier(
@@ -435,6 +486,29 @@ class PromoForecaster:
         elif algorithm == 'Gradient Boosting':
             return GradientBoostingRegressor(
                 n_estimators=100, max_depth=5, learning_rate=0.1, random_state=42
+            )
+        elif algorithm == 'XGBoost':
+            if not _HAS_XGB:
+                raise ImportError("xgboost not installed")
+            return xgb.XGBRegressor(
+                n_estimators=200, max_depth=6, learning_rate=0.05,
+                subsample=0.8, colsample_bytree=0.8,
+                random_state=42, n_jobs=-1, verbosity=0
+            )
+        elif algorithm == 'LightGBM':
+            if not _HAS_LGB:
+                raise ImportError("lightgbm not installed")
+            return lgb.LGBMRegressor(
+                n_estimators=200, max_depth=6, learning_rate=0.05,
+                subsample=0.8, colsample_bytree=0.8,
+                random_state=42, n_jobs=-1, verbose=-1
+            )
+        elif algorithm == 'CatBoost':
+            if not _HAS_CB:
+                raise ImportError("catboost not installed")
+            return cb.CatBoostRegressor(
+                iterations=200, depth=6, learning_rate=0.05,
+                random_seed=42, verbose=0
             )
         elif algorithm == 'Extra Trees':
             return ExtraTreesRegressor(

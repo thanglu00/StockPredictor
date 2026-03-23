@@ -104,10 +104,13 @@ Preferred communication style: Simple, everyday language.
 
 ### Machine Learning Stack
 - **Scikit-learn**: Machine learning algorithms and utilities
-  - RandomForestRegressor, GradientBoostingRegressor
-  - LinearRegression, Ridge, Lasso
+  - RandomForestRegressor, GradientBoostingRegressor, ExtraTreesRegressor
+  - LinearRegression, Ridge, Lasso, ElasticNet
   - StandardScaler, LabelEncoder, MinMaxScaler
   - Model selection and evaluation tools
+- **XGBoost** (v3.2): Extreme Gradient Boosting — classifier + regressor
+- **LightGBM** (v4.6): Fast gradient boosting — classifier + regressor
+- **CatBoost** (v1.2): Gradient boosting with categorical support — classifier + regressor
 
 ### File Processing
 - **openpyxl/xlrd**: Excel file reading capabilities

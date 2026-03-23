@@ -658,7 +658,7 @@ if "promo_forecaster" in st.session_state:
 else:
     st.sidebar.warning("⚠️ Model chưa được train")
 
-if "forecasts" in st.session_state:
+if st.session_state.get("forecasts") is not None:
     st.sidebar.success("✅ Forecasts generated")
     st.sidebar.write(f"**Horizon:** {forecast_days} ngày")
 else:

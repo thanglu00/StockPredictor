@@ -49,8 +49,37 @@ col1, col2, col3, col4, col5 = st.columns(5)
 total_sales     = float(sales_data[sales_col].sum())      if sales_col  else 0
 total_units     = float(sales_data[units_col].sum())      if units_col  else 0
 avg_price       = float(sales_data[price_col].mean())     if price_col  else (total_sales / max(total_units, 1))
-unique_products = int(sales_data[product_col].nunique())  if product_col else len(sales_data)
 operating_profit= float(sales_data[profit_col].sum())     if profit_col else 0
+
+# ── Active SKU count logic ─────────────────────────────────────────────────
+# Priority: sku_level_data (exploded product catalog) > product_metadata rows
+# > product_col only if it differs clearly from category_col
+_sku_label = "Active SKUs"
+_sku_count = 0
+
+_sku_level = st.session_state.get("sku_level_data")
+_meta      = st.session_state.get("product_metadata")
+
+if _sku_level is not None and isinstance(_sku_level, pd.DataFrame):
+    # SKU-level data từ explosion pipeline — mỗi sku_id là 1 SKU thực
+    _id_col = next((c for c in ["sku_id", "sku", "name", "product_name"] if c in _sku_level.columns), None)
+    _sku_count = int(_sku_level[_id_col].nunique()) if _id_col else len(_sku_level)
+    _sku_label = "Active SKUs (catalog)"
+elif _meta is not None and isinstance(_meta, pd.DataFrame):
+    # Product metadata — mỗi dòng là 1 SKU
+    _sku_count = len(_meta)
+    _sku_label = "Active SKUs (metadata)"
+elif product_col and product_col != category_col:
+    # Dùng product_col từ sales_data nếu không trùng category
+    _sku_count = int(sales_data[product_col].nunique())
+    _sku_label = "Products"
+elif product_col:
+    # product_col trùng category_col — hiển thị category
+    _sku_count = int(sales_data[product_col].nunique())
+    _sku_label = "Categories"
+else:
+    _sku_count = len(sales_data)
+    _sku_label = "Records"
 
 with col1:
     st.metric("Total Sales Revenue", f"${total_sales:,.0f}", delta=f"+{total_sales*0.15:,.0f}")
@@ -59,7 +88,7 @@ with col2:
 with col3:
     st.metric("Avg Price / Unit", f"${avg_price:.2f}", delta=f"+${avg_price*0.05:.2f}")
 with col4:
-    st.metric("Active SKUs", f"{unique_products:,}")
+    st.metric(_sku_label, f"{_sku_count:,}")
 with col5:
     if profit_col:
         st.metric("Operating Profit", f"${operating_profit:,.0f}", delta=f"+{operating_profit*0.12:,.0f}")
@@ -312,7 +341,7 @@ with col_exp2:
         f"  Units Sold: {total_units:,.0f}" if units_col else "",
         f"  Avg Price: ${avg_price:.2f}" if price_col else "",
         f"  Operating Profit: ${operating_profit:,.2f}" if profit_col else "",
-        f"  Active SKUs: {unique_products:,}" if product_col else "",
+        f"  {_sku_label}: {_sku_count:,}",
     ]
     st.download_button(
         label="📋 Xuất báo cáo",

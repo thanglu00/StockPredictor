@@ -169,9 +169,11 @@ if st.session_state.product_metadata is not None:
         
         if len(spike_dates) > 0:
             st.write("**Upcoming Demand Spikes:**")
+            today_ts = pd.Timestamp(datetime.now().date())
             for i, date in enumerate(spike_dates[:5]):  # Show first 5 spikes
-                days_ahead = (date - datetime.now().date()).days
-                spike_intensity = forecasts[forecasts['Date'] == date]['Spike_Intensity'].iloc[0]
+                date_ts = pd.Timestamp(date)
+                days_ahead = (date_ts - today_ts).days
+                spike_intensity = forecasts[forecasts['Date'] == date_ts]['Spike_Intensity'].iloc[0]
                 
                 if days_ahead > 0:
                     st.warning(f"📅 **{date.strftime('%m/%d/%Y')}** ({days_ahead} days ahead)")

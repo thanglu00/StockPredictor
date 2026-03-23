@@ -34,32 +34,77 @@ forecasts["Date"] = pd.to_datetime(forecasts["Date"])
 if "Invoice Date" in sales_data.columns:
     sales_data["Invoice Date"] = pd.to_datetime(sales_data["Invoice Date"], errors="coerce")
 
-# Detect product / category columns
-product_col = next((c for c in ["Product", "product", "SKU", "Item"] if c in sales_data.columns), None)
-category_col = next((c for c in ["Product Category", "Category", "product_category", "Retailer"] if c in sales_data.columns), None)
+# Detect product / category / numeric columns dynamically
+product_col  = next((c for c in ["Product", "product", "SKU", "Item", "sku"] if c in sales_data.columns), None)
+category_col = next((c for c in ["Product Category", "Category", "product_category", "Retailer", "category"] if c in sales_data.columns), None)
 region_col   = next((c for c in ["Region", "State", "region"] if c in sales_data.columns), None)
+sales_col    = next((c for c in ["Total Sales", "total_sales", "Sales", "Revenue", "revenue"] if c in sales_data.columns), None)
+units_col    = next((c for c in ["Units Sold", "units_sold", "Units", "Quantity", "quantity"] if c in sales_data.columns), None)
+price_col    = next((c for c in ["Price per Unit", "price_per_unit", "selling_price", "Unit Price", "Price"] if c in sales_data.columns), None)
+profit_col   = next((c for c in ["Operating Profit", "operating_profit", "Profit", "profit"] if c in sales_data.columns), None)
 
 
 def build_sku_profile(sales: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate historical data to per-SKU profile."""
-    agg = {"Total Sales": ["sum", "mean"], "Units Sold": ["sum", "mean"]}
-    if "Price per Unit" in sales.columns:
-        agg["Price per Unit"] = "mean"
-    if "Operating Profit" in sales.columns:
-        agg["Operating Profit"] = "sum"
-
+    """Aggregate historical data to per-SKU profile — works with any column naming."""
     grp_cols = [c for c in [product_col, category_col, region_col] if c is not None]
     if not grp_cols:
         return pd.DataFrame()
 
+    # Build agg dict from columns that actually exist
+    agg: dict = {}
+    if sales_col and sales_col in sales.columns:
+        agg[sales_col] = ["sum", "mean"]
+    if units_col and units_col in sales.columns:
+        agg[units_col] = ["sum", "mean"]
+    if price_col and price_col in sales.columns:
+        agg[price_col] = "mean"
+    if profit_col and profit_col in sales.columns:
+        agg[profit_col] = "sum"
+
+    if not agg:
+        # No numeric columns – nothing to aggregate
+        return pd.DataFrame()
+
     profile = sales.groupby(grp_cols).agg(agg)
-    profile.columns = ["_".join(c).strip("_") for c in profile.columns]
+    profile.columns = ["_".join(c).strip("_") if isinstance(c, tuple) else c for c in profile.columns]
     profile = profile.reset_index()
 
-    total_sales = profile["Total Sales_sum"].sum()
-    profile["sales_share"] = profile["Total Sales_sum"] / total_sales if total_sales > 0 else 0
-    profile["avg_price"]   = profile.get("Price per Unit_mean", profile.get("Total Sales_mean", 0) /
-                                          profile["Units Sold_mean"].replace(0, 1))
+    # Normalised keys used downstream
+    s_sum_col = f"{sales_col}_sum"  if sales_col else None
+    s_mean_col = f"{sales_col}_mean" if sales_col else None
+    u_mean_col = f"{units_col}_mean" if units_col else None
+    p_mean_col = f"{price_col}_mean" if price_col else None
+
+    # sales_share (falls back to uniform if no sales column)
+    if s_sum_col and s_sum_col in profile.columns:
+        total = profile[s_sum_col].sum()
+        profile["sales_share"] = profile[s_sum_col] / total if total > 0 else 1 / len(profile)
+        profile["_sales_sum"] = profile[s_sum_col]
+        profile["_sales_mean"] = profile[s_mean_col] if s_mean_col in profile.columns else 0
+    elif units_col and f"{units_col}_sum" in profile.columns:
+        total = profile[f"{units_col}_sum"].sum()
+        profile["sales_share"] = profile[f"{units_col}_sum"] / total if total > 0 else 1 / len(profile)
+        profile["_sales_sum"] = profile[f"{units_col}_sum"]
+        profile["_sales_mean"] = profile[u_mean_col] if u_mean_col and u_mean_col in profile.columns else 0
+    else:
+        profile["sales_share"] = 1 / len(profile)
+        profile["_sales_sum"] = 0
+        profile["_sales_mean"] = 0
+
+    # avg_price
+    if p_mean_col and p_mean_col in profile.columns:
+        profile["avg_price"] = profile[p_mean_col].replace(0, 1)
+    elif s_mean_col and u_mean_col and s_mean_col in profile.columns and u_mean_col in profile.columns:
+        profile["avg_price"] = (profile[s_mean_col] / profile[u_mean_col].replace(0, 1)).replace(0, 1)
+    else:
+        profile["avg_price"] = 50.0  # fallback
+
+    # Expose raw sum cols for downstream with consistent names
+    if units_col and f"{units_col}_sum" in profile.columns:
+        profile["_units_sum"] = profile[f"{units_col}_sum"]
+    else:
+        profile["_units_sum"] = 0
+
     return profile
 
 
@@ -91,10 +136,10 @@ def predict_sku_for_date(target_date: date, profile: pd.DataFrame, fc: pd.DataFr
 
     keep = [c for c in ["SKU / Product", "Category", "Region",
                          "Predicted Sales ($)", "Predicted Units",
-                         "Total Sales_sum", "Units Sold_sum"] if c in df.columns]
+                         "_sales_sum", "_units_sum"] if c in df.columns]
     df = df[keep].rename(columns={
-        "Total Sales_sum": "Historical Sales ($)",
-        "Units Sold_sum":  "Historical Units"
+        "_sales_sum": "Historical Sales ($)",
+        "_units_sum": "Historical Units"
     })
     df = df.sort_values("Predicted Sales ($)", ascending=False).reset_index(drop=True)
     df.index += 1
@@ -214,13 +259,22 @@ else:
     if fc_window.empty:
         fc_window = forecasts.head(days_ahead).copy()
 
-    # Category share from historical data
-    cat_share = (
-        sales_data.groupby(category_col)["Total Sales"]
-        .sum()
-        .reset_index()
-    )
-    cat_share["share"] = cat_share["Total Sales"] / cat_share["Total Sales"].sum()
+    # Category share from historical data (use detected column)
+    _cat_num_col = sales_col or units_col
+    if _cat_num_col and _cat_num_col in sales_data.columns:
+        cat_share = (
+            sales_data.groupby(category_col)[_cat_num_col]
+            .sum()
+            .reset_index()
+            .rename(columns={_cat_num_col: "_cat_val"})
+        )
+    else:
+        cat_share = (
+            sales_data.groupby(category_col)
+            .size()
+            .reset_index(name="_cat_val")
+        )
+    cat_share["share"] = cat_share["_cat_val"] / cat_share["_cat_val"].sum()
 
     # Build category-level daily forecast
     rows = []
@@ -299,7 +353,8 @@ else:
         cat_window_share = float(cat_share.loc[cat_share[category_col] == focus_cat, "share"].values[0]) if focus_cat in cat_share[category_col].values else 0
         cat_total_window = total_window * cat_window_share
 
-        cat_sku_data["cat_share"] = cat_sku_data["Total Sales_sum"] / cat_sku_data["Total Sales_sum"].sum()
+        _share_src = "_sales_sum" if "_sales_sum" in cat_sku_data.columns else "sales_share"
+        cat_sku_data["cat_share"] = cat_sku_data[_share_src] / cat_sku_data[_share_src].sum()
         cat_sku_data["Predicted Sales ($)"] = (cat_sku_data["cat_share"] * cat_total_window).round(2)
         cat_sku_data = cat_sku_data.rename(columns={product_col: "SKU / Product"})
         cat_sku_data = cat_sku_data.sort_values("Predicted Sales ($)", ascending=False).head(15)

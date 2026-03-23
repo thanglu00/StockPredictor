@@ -22,8 +22,11 @@ sales_data: pd.DataFrame = st.session_state.sales_data.copy()
 forecasts: pd.DataFrame  = st.session_state.forecasts.copy()
 forecasts["Date"] = pd.to_datetime(forecasts["Date"])
 
-product_col  = next((c for c in ["Product", "SKU", "Item"] if c in sales_data.columns), None)
-category_col = next((c for c in ["Product Category", "Category", "Retailer"] if c in sales_data.columns), None)
+product_col  = next((c for c in ["Product", "product", "SKU", "sku", "Item"] if c in sales_data.columns), None)
+category_col = next((c for c in ["Product Category", "Category", "product_category", "Retailer", "category"] if c in sales_data.columns), None)
+sales_col    = next((c for c in ["Total Sales", "total_sales", "Sales", "Revenue", "revenue"] if c in sales_data.columns), None)
+units_col    = next((c for c in ["Units Sold", "units_sold", "Units", "Quantity", "quantity"] if c in sales_data.columns), None)
+price_col    = next((c for c in ["Price per Unit", "price_per_unit", "selling_price", "Unit Price"] if c in sales_data.columns), None)
 
 if product_col is None:
     st.error("Không tìm thấy cột sản phẩm trong dữ liệu.")
@@ -46,13 +49,38 @@ with st.sidebar:
 from scipy.stats import norm
 
 grp_cols = [c for c in [product_col, category_col] if c is not None]
-agg_dict = {"Total Sales": ["sum", "mean", "std"], "Units Sold": ["sum", "mean", "std"]}
+
+# Build agg dict only for columns that exist
+agg_dict: dict = {}
+if sales_col and sales_col in sales_data.columns:
+    agg_dict[sales_col] = ["sum", "mean", "std"]
+if units_col and units_col in sales_data.columns:
+    agg_dict[units_col] = ["sum", "mean", "std"]
+if price_col and price_col in sales_data.columns:
+    agg_dict[price_col] = "mean"
+
+if not agg_dict:
+    st.error("Không tìm thấy cột số liệu (doanh số / số lượng) trong dữ liệu.")
+    st.stop()
+
 profile = sales_data.groupby(grp_cols).agg(agg_dict)
-profile.columns = ["_".join(c) for c in profile.columns]
+profile.columns = ["_".join(c) if isinstance(c, tuple) else c for c in profile.columns]
 profile = profile.reset_index()
 
-total_sales = profile["Total Sales_sum"].sum()
-profile["sales_share"] = profile["Total Sales_sum"] / total_sales if total_sales > 0 else 0
+# Normalise column references
+_s_sum  = f"{sales_col}_sum"  if sales_col else None
+_s_mean = f"{sales_col}_mean" if sales_col else None
+_u_mean = f"{units_col}_mean" if units_col else None
+_u_std  = f"{units_col}_std"  if units_col else None
+
+if _s_sum and _s_sum in profile.columns:
+    total_ref = profile[_s_sum].sum()
+    profile["sales_share"] = profile[_s_sum] / total_ref if total_ref > 0 else 1 / len(profile)
+elif units_col and f"{units_col}_sum" in profile.columns:
+    total_ref = profile[f"{units_col}_sum"].sum()
+    profile["sales_share"] = profile[f"{units_col}_sum"] / total_ref if total_ref > 0 else 1 / len(profile)
+else:
+    profile["sales_share"] = 1 / len(profile)
 
 # Forecast window
 fc_window = forecasts.head(horizon_days)
@@ -62,11 +90,17 @@ z = norm.ppf(service_lvl)
 
 rows = []
 for _, row in profile.iterrows():
-    avg_daily_units   = row["Units Sold_mean"]
-    std_daily_units   = row["Units Sold_std"] if not np.isnan(row["Units Sold_std"]) else avg_daily_units * 0.3
-    fc_demand         = row["sales_share"] * total_fc
-    avg_price         = (row["Total Sales_mean"] / avg_daily_units) if avg_daily_units > 0 else 1
-    fc_units          = fc_demand / avg_price if avg_price > 0 else 0
+    avg_daily_units = float(row[_u_mean]) if _u_mean and _u_mean in row.index else 1.0
+    if np.isnan(avg_daily_units) or avg_daily_units <= 0:
+        avg_daily_units = 1.0
+    std_val = float(row[_u_std]) if _u_std and _u_std in row.index and not np.isnan(row[_u_std]) else avg_daily_units * 0.3
+    std_daily_units = std_val if std_val > 0 else avg_daily_units * 0.3
+
+    fc_demand  = row["sales_share"] * total_fc
+    s_mean_val = float(row[_s_mean]) if _s_mean and _s_mean in row.index else 0
+    avg_price  = (s_mean_val / avg_daily_units) if s_mean_val > 0 and avg_daily_units > 0 else 50.0
+    avg_price  = max(avg_price, 1.0)
+    fc_units   = fc_demand / avg_price
     safety_stock      = z * std_daily_units * np.sqrt(lead_time)
     reorder_point     = avg_daily_units * lead_time + safety_stock
     projected_stock   = current_stock_input * row["sales_share"] * len(profile)

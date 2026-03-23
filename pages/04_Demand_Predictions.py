@@ -234,15 +234,15 @@ with col2:
     st.subheader("🔄 Replenishment Schedule")
     
     # Generate replenishment recommendations
-    current_date = datetime.now().date()
-    
+    current_date = pd.Timestamp(datetime.now().date())
+
     st.write("**Recommended Actions by Date:**")
-    
+
     for i in range(0, min(len(forecasts), 14), 2):  # Every 2 days for next 2 weeks
-        date = forecasts.iloc[i]['Date']
+        date = pd.Timestamp(forecasts.iloc[i]['Date'])
         predicted_sales = forecasts.iloc[i]['Predicted_Sales']
-        is_spike = forecasts.iloc[i]['Is_Spike']
-        
+        is_spike = forecasts.iloc[i].get('Is_Spike', False)
+
         days_ahead = (date - current_date).days
         
         if days_ahead >= 0:

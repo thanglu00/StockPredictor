@@ -1,0 +1,42 @@
+{
+  "models": [
+    {
+      "version": "v1_20260323_171745",
+      "version_num": 1,
+      "model_type": "2-Stage: Random Forest + Random Forest",
+      "trained_at": "2026-03-23T17:17:46.000758",
+      "model_path": "saved_models/model_v1_20260323_171745.joblib",
+      "metrics": {
+        "test_r2": 0.9180043787515715,
+        "test_mae": 0.4288062120280859,
+        "test_rmse": 1.1848588748641515,
+        "train_r2": 0.9006083908955905,
+        "train_mae": 0.5449758906850729,
+        "train_rmse": 0,
+        "cv_mean": 0,
+        "cv_std": 0,
+        "cls_f1": 0.9094343815979553,
+        "cls_precision": 0.8339107397595272,
+        "cls_recall": 1.0,
+        "cls_accuracy": 0.9818937172309606,
+        "cls_auc": 0.9900415444770284,
+        "reg_mape": 18.169755377861165,
+        "test_cls_f1": 0.18199442626923543,
+        "test_cls_accuracy": 0.10010663822980538,
+        "test_reg_r2": 0.04737699161227549,
+        "test_reg_mae": 1.7961855604070511
+      },
+      "data_info": {
+        "n_rows": 300078,
+        "n_skus": 601,
+        "n_features": 25,
+        "date_range": "2020-01-01 \u2192 2021-12-29",
+        "data_source": "SKU-level (NB1 explosion)",
+        "approach": "Two-stage promotional forecasting"
+      },
+      "notes": "",
+      "is_active": true
+    }
+  ],
+  "active_version": "v1_20260323_171745"
+}

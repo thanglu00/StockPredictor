@@ -578,17 +578,19 @@ if "promo_forecaster" in st.session_state:
                     st.error(f"❌ Lỗi dự báo: {str(e)}")
 
     with col_f2:
-        if "forecasts" in st.session_state:
-            fc_df = st.session_state.forecasts
-            total_units = fc_df.get('Predicted_Units', fc_df.get('Predicted_Sales', pd.Series([0]))).sum()
-            total_sales = fc_df.get('Predicted_Sales', pd.Series([0])).sum()
-            peak_date = fc_df.loc[fc_df.get('Predicted_Units',
-                                            fc_df.get('Predicted_Sales')).idxmax(), 'Date']
-            promo_days = (fc_df.get('Promo_SKUs', pd.Series([0])) > 0).sum()
+        fc_df = st.session_state.get("forecasts")
+        if fc_df is not None and isinstance(fc_df, pd.DataFrame) and len(fc_df) > 0:
+            units_col = 'Predicted_Units' if 'Predicted_Units' in fc_df.columns else 'Predicted_Sales'
+            sales_col = 'Predicted_Sales' if 'Predicted_Sales' in fc_df.columns else units_col
+            total_units = fc_df[units_col].sum()
+            total_sales = fc_df[sales_col].sum()
+            peak_idx = fc_df[units_col].idxmax()
+            peak_date = fc_df.loc[peak_idx, 'Date']
+            promo_days = int((fc_df['Promo_SKUs'] > 0).sum()) if 'Promo_SKUs' in fc_df.columns else 0
             st.write("**Tóm tắt dự báo:**")
             st.write(f"- Tổng units dự báo: **{total_units:,.0f}**")
             st.write(f"- Doanh thu ước tính: **${total_sales:,.0f}**")
-            st.write(f"- Ngày nhu cầu cao nhất: **{peak_date.strftime('%Y-%m-%d')}**")
+            st.write(f"- Ngày nhu cầu cao nhất: **{pd.Timestamp(peak_date).strftime('%Y-%m-%d')}**")
             st.write(f"- Ngày có promotional SKUs: **{promo_days}**")
 
     if "forecasts" in st.session_state:

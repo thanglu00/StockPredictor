@@ -47,5 +47,33 @@
     "role": "admin",
     "action": "LOGIN",
     "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-23T17:14:12",
+    "username": "admin",
+    "role": "admin",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-23T17:19:23",
+    "username": "admin",
+    "role": "admin",
+    "action": "REPORT",
+    "detail": "Xu\u1ea5t b\u00e1o c\u00e1o t\u1ed5ng h\u1ee3p"
+  },
+  {
+    "timestamp": "2026-03-23T17:19:24",
+    "username": "admin",
+    "role": "admin",
+    "action": "WHATIF",
+    "detail": "K\u1ecbch b\u1ea3n: 'K\u1ecbch b\u1ea3n 17:19' | demand=+0% | LT=7d | stock=5000"
+  },
+  {
+    "timestamp": "2026-03-23T17:19:29",
+    "username": "admin",
+    "role": "admin",
+    "action": "REPORT",
+    "detail": "Xu\u1ea5t b\u00e1o c\u00e1o t\u1ed5ng h\u1ee3p"
   }
 ]

@@ -210,7 +210,7 @@ with col_cfg1:
     st.subheader("Stage 1 — Classifier")
     cls_algo = st.selectbox(
         "Thuật toán phân loại",
-        ["Random Forest", "Gradient Boosting", "Logistic Regression"],
+        PromoForecaster.CLS_ALGORITHMS,
         help="Phân loại SKU-day là promotional hay non-promotional"
     )
 
@@ -218,7 +218,7 @@ with col_cfg2:
     st.subheader("Stage 2 — Regressor")
     reg_algo = st.selectbox(
         "Thuật toán dự báo số lượng",
-        ["Random Forest", "Gradient Boosting", "Linear Regression", "Ridge Regression"],
+        PromoForecaster.REG_ALGORITHMS,
         help="Dự báo units_sold cho những ngày promotional"
     )
 
@@ -593,8 +593,8 @@ if "promo_forecaster" in st.session_state:
             st.write(f"- Ngày nhu cầu cao nhất: **{pd.Timestamp(peak_date).strftime('%Y-%m-%d')}**")
             st.write(f"- Ngày có promotional SKUs: **{promo_days}**")
 
-    if "forecasts" in st.session_state:
-        fc_df = st.session_state.forecasts
+    fc_df = st.session_state.get("forecasts")
+    if fc_df is not None and isinstance(fc_df, pd.DataFrame) and len(fc_df) > 0:
         fig = go.Figure()
 
         # Historical

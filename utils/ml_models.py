@@ -1,8 +1,16 @@
 import pandas as pd
 import numpy as np
-from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
-from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
-from sklearn.linear_model import LinearRegression, Ridge, LogisticRegression
+from sklearn.ensemble import (
+    RandomForestRegressor, GradientBoostingRegressor,
+    RandomForestClassifier, GradientBoostingClassifier,
+    ExtraTreesRegressor, ExtraTreesClassifier,
+    AdaBoostRegressor, AdaBoostClassifier,
+    BaggingRegressor, BaggingClassifier,
+)
+from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier
+from sklearn.linear_model import LinearRegression, Ridge, Lasso, ElasticNet, LogisticRegression
+from sklearn.neighbors import KNeighborsRegressor, KNeighborsClassifier
+from sklearn.svm import SVR, LinearSVC
 from sklearn.model_selection import cross_val_score
 from sklearn.preprocessing import StandardScaler, LabelEncoder
 from sklearn.metrics import (
@@ -286,26 +294,64 @@ class PromoForecaster:
 
     # ── Stage 1: Classification ──────────────────────────────────────────────
 
+    # ── Supported algorithm lists (used by UI dropdowns) ─────────────────────
+    CLS_ALGORITHMS = [
+        'Random Forest',
+        'Gradient Boosting',
+        'Extra Trees',
+        'AdaBoost',
+        'Bagging',
+        'Decision Tree',
+        'K-Nearest Neighbors',
+        'Logistic Regression',
+    ]
+    REG_ALGORITHMS = [
+        'Random Forest',
+        'Gradient Boosting',
+        'Extra Trees',
+        'AdaBoost',
+        'Bagging',
+        'Decision Tree',
+        'Linear Regression',
+        'Ridge Regression',
+        'Lasso Regression',
+        'ElasticNet',
+        'K-Nearest Neighbors',
+    ]
+
     def _make_classifier(self, algorithm):
+        self.cls_needs_scale = False  # default
         if algorithm == 'Random Forest':
-            self.cls_needs_scale = False
             return RandomForestClassifier(
                 n_estimators=150, max_depth=12, class_weight='balanced',
                 random_state=42, n_jobs=-1
             )
         elif algorithm == 'Gradient Boosting':
-            self.cls_needs_scale = False
             return GradientBoostingClassifier(
-                n_estimators=100, max_depth=5, learning_rate=0.1,
-                random_state=42
+                n_estimators=100, max_depth=5, learning_rate=0.1, random_state=42
             )
+        elif algorithm == 'Extra Trees':
+            return ExtraTreesClassifier(
+                n_estimators=150, max_depth=12, class_weight='balanced',
+                random_state=42, n_jobs=-1
+            )
+        elif algorithm == 'AdaBoost':
+            return AdaBoostClassifier(n_estimators=100, random_state=42)
+        elif algorithm == 'Bagging':
+            return BaggingClassifier(n_estimators=50, random_state=42, n_jobs=-1)
+        elif algorithm == 'Decision Tree':
+            return DecisionTreeClassifier(
+                max_depth=10, class_weight='balanced', random_state=42
+            )
+        elif algorithm == 'K-Nearest Neighbors':
+            self.cls_needs_scale = True
+            return KNeighborsClassifier(n_neighbors=5, n_jobs=-1)
         elif algorithm == 'Logistic Regression':
             self.cls_needs_scale = True
             return LogisticRegression(
                 max_iter=500, class_weight='balanced', random_state=42
             )
         else:
-            self.cls_needs_scale = False
             return RandomForestClassifier(
                 n_estimators=100, class_weight='balanced', random_state=42
             )
@@ -347,24 +393,41 @@ class PromoForecaster:
     # ── Stage 2: Regression ──────────────────────────────────────────────────
 
     def _make_regressor(self, algorithm):
+        self.reg_needs_scale = False  # default
         if algorithm == 'Random Forest':
-            self.reg_needs_scale = False
             return RandomForestRegressor(
                 n_estimators=150, max_depth=12, random_state=42, n_jobs=-1
             )
         elif algorithm == 'Gradient Boosting':
-            self.reg_needs_scale = False
             return GradientBoostingRegressor(
                 n_estimators=100, max_depth=5, learning_rate=0.1, random_state=42
             )
+        elif algorithm == 'Extra Trees':
+            return ExtraTreesRegressor(
+                n_estimators=150, max_depth=12, random_state=42, n_jobs=-1
+            )
+        elif algorithm == 'AdaBoost':
+            return AdaBoostRegressor(n_estimators=100, random_state=42)
+        elif algorithm == 'Bagging':
+            return BaggingRegressor(n_estimators=50, random_state=42, n_jobs=-1)
+        elif algorithm == 'Decision Tree':
+            return DecisionTreeRegressor(max_depth=10, random_state=42)
         elif algorithm == 'Linear Regression':
             self.reg_needs_scale = True
             return LinearRegression()
         elif algorithm == 'Ridge Regression':
             self.reg_needs_scale = True
             return Ridge(alpha=1.0, random_state=42)
+        elif algorithm == 'Lasso Regression':
+            self.reg_needs_scale = True
+            return Lasso(alpha=0.1, random_state=42, max_iter=2000)
+        elif algorithm == 'ElasticNet':
+            self.reg_needs_scale = True
+            return ElasticNet(alpha=0.1, l1_ratio=0.5, random_state=42, max_iter=2000)
+        elif algorithm == 'K-Nearest Neighbors':
+            self.reg_needs_scale = True
+            return KNeighborsRegressor(n_neighbors=5, n_jobs=-1)
         else:
-            self.reg_needs_scale = False
             return RandomForestRegressor(n_estimators=100, random_state=42)
 
     def train_stage2(self, X_train_promo, y_train_promo, X_val_promo, y_val_promo,
@@ -414,7 +477,7 @@ class PromoForecaster:
 
     def compare_classifiers(self, X_train, y_train, X_val, y_val):
         """Train all classifiers and return comparison DataFrame."""
-        algorithms = ['Random Forest', 'Gradient Boosting', 'Logistic Regression']
+        algorithms = self.CLS_ALGORITHMS
         results = []
         models = {}
         for algo in algorithms:
@@ -429,7 +492,6 @@ class PromoForecaster:
 
         df = pd.DataFrame(results).round(4)
         df = df.sort_values('f1', ascending=False).reset_index(drop=True)
-        # Restore best model
         best = df.iloc[0]['Model']
         if best in models:
             self.cls_model = models[best]
@@ -438,7 +500,7 @@ class PromoForecaster:
 
     def compare_regressors(self, X_train_p, y_train_p, X_val_p, y_val_p):
         """Train all regressors on promotional subset and return comparison DataFrame."""
-        algorithms = ['Random Forest', 'Gradient Boosting', 'Linear Regression', 'Ridge Regression']
+        algorithms = self.REG_ALGORITHMS
         results = []
         models = {}
         for algo in algorithms:

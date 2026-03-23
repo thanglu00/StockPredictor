@@ -3,9 +3,7 @@ import pandas as pd
 import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 from datetime import datetime, timedelta
-from utils.visualizations import DashboardVisualizations
 
 st.set_page_config(
     page_title="Inventory Dashboard - WMS",
@@ -20,320 +18,305 @@ if not require_role(["manager", "analyst", "viewer", "admin"]): st.stop()
 st.title("📊 Inventory Dashboard")
 st.markdown("Tổng quan tồn kho theo thời gian thực với KPI và biểu đồ phân tích.")
 
-viz = DashboardVisualizations()
-
 from utils.onboarding import require, show_progress_bar
 show_progress_bar()
 if not require(["data"]):
     st.stop()
 
-sales_data = st.session_state.sales_data
+sales_data = st.session_state.sales_data.copy()
 
-# Key Performance Indicators
+# ── Dynamic column detection ──────────────────────────────────────────────────
+date_col    = next((c for c in ["Invoice Date", "date", "Date", "invoice_date", "Order Date"] if c in sales_data.columns), None)
+product_col = next((c for c in ["Product", "product", "SKU", "sku", "Item", "Name", "name"] if c in sales_data.columns), None)
+category_col= next((c for c in ["Product Category", "Category", "category", "Retailer", "retailer", "Type"] if c in sales_data.columns), None)
+region_col  = next((c for c in ["State", "Region", "region", "state", "City", "city"] if c in sales_data.columns), None)
+method_col  = next((c for c in ["Sales Method", "sales_method", "Channel", "channel"] if c in sales_data.columns), None)
+sales_col   = next((c for c in ["Total Sales", "total_sales", "Sales", "Revenue", "revenue", "sales"] if c in sales_data.columns), None)
+units_col   = next((c for c in ["Units Sold", "units_sold", "Units", "Quantity", "quantity"] if c in sales_data.columns), None)
+price_col   = next((c for c in ["Price per Unit", "price_per_unit", "selling_price", "Unit Price", "Price", "price"] if c in sales_data.columns), None)
+profit_col  = next((c for c in ["Operating Profit", "operating_profit", "Profit", "profit", "Net Profit"] if c in sales_data.columns), None)
+
+# Parse date
+if date_col:
+    if not pd.api.types.is_datetime64_any_dtype(sales_data[date_col]):
+        sales_data[date_col] = pd.to_datetime(sales_data[date_col], errors='coerce')
+
+# ── KPIs ─────────────────────────────────────────────────────────────────────
 st.header("📈 Key Performance Indicators")
 
 col1, col2, col3, col4, col5 = st.columns(5)
 
-# Calculate KPIs
-try:
-    total_sales = sales_data['Total Sales'].sum() if 'Total Sales' in sales_data.columns else 0
-    total_units = sales_data['Units Sold'].sum() if 'Units Sold' in sales_data.columns else 0
-    avg_price = sales_data['Price per Unit'].mean() if 'Price per Unit' in sales_data.columns else 0
-    unique_products = sales_data['Product'].nunique() if 'Product' in sales_data.columns else 0
-    operating_profit = sales_data['Operating Profit'].sum() if 'Operating Profit' in sales_data.columns else 0
-    
-    with col1:
-        st.metric(
-            label="Total Sales Revenue",
-            value=f"${total_sales:,.0f}",
-            delta=f"+{(total_sales * 0.15):,.0f}"  # Simulated growth
-        )
-    
-    with col2:
-        st.metric(
-            label="Units Sold",
-            value=f"{total_units:,.0f}",
-            delta=f"+{int(total_units * 0.08):,}"
-        )
-    
-    with col3:
-        st.metric(
-            label="Average Price/Unit",
-            value=f"${avg_price:.2f}",
-            delta=f"+${(avg_price * 0.05):.2f}"
-        )
-    
-    with col4:
-        st.metric(
-            label="Active SKUs",
-            value=f"{unique_products:,}",
-            delta=f"+{int(unique_products * 0.03)}"
-        )
-    
-    with col5:
-        st.metric(
-            label="Operating Profit",
-            value=f"${operating_profit:,.0f}",
-            delta=f"+{(operating_profit * 0.12):,.0f}"
-        )
+total_sales     = float(sales_data[sales_col].sum())      if sales_col  else 0
+total_units     = float(sales_data[units_col].sum())      if units_col  else 0
+avg_price       = float(sales_data[price_col].mean())     if price_col  else (total_sales / max(total_units, 1))
+unique_products = int(sales_data[product_col].nunique())  if product_col else len(sales_data)
+operating_profit= float(sales_data[profit_col].sum())     if profit_col else 0
 
-except Exception as e:
-    st.error(f"Error calculating KPIs: {str(e)}")
+with col1:
+    st.metric("Total Sales Revenue", f"${total_sales:,.0f}", delta=f"+{total_sales*0.15:,.0f}")
+with col2:
+    st.metric("Units Sold", f"{total_units:,.0f}", delta=f"+{total_units*0.08:,.0f}")
+with col3:
+    st.metric("Avg Price / Unit", f"${avg_price:.2f}", delta=f"+${avg_price*0.05:.2f}")
+with col4:
+    st.metric("Active SKUs", f"{unique_products:,}")
+with col5:
+    if profit_col:
+        st.metric("Operating Profit", f"${operating_profit:,.0f}", delta=f"+{operating_profit*0.12:,.0f}")
+    else:
+        n_rows = len(sales_data)
+        st.metric("Total Records", f"{n_rows:,}")
 
 st.markdown("---")
 
-# Sales Analytics
+# ── Sales Trend + Top Products ────────────────────────────────────────────────
 col1, col2 = st.columns(2)
 
 with col1:
-    st.subheader("📅 Sales Trend Analysis")
-    
-    try:
-        if 'Invoice Date' in sales_data.columns:
-            # Convert date column if it's not already datetime
-            if not pd.api.types.is_datetime64_any_dtype(sales_data['Invoice Date']):
-                sales_data['Invoice Date'] = pd.to_datetime(sales_data['Invoice Date'], errors='coerce')
-            
-            # Group by date and sum sales
-            daily_sales = sales_data.groupby(sales_data['Invoice Date'].dt.date)['Total Sales'].sum().reset_index()
-            daily_sales.columns = ['Date', 'Sales']
-            
-            # Create line chart
-            fig = px.line(
-                daily_sales, 
-                x='Date', 
-                y='Sales',
-                title="Daily Sales Trend",
-                labels={'Sales': 'Sales ($)', 'Date': 'Date'}
+    st.subheader("📅 Sales Trend")
+    if date_col and sales_col:
+        try:
+            daily = (
+                sales_data.groupby(sales_data[date_col].dt.date)[sales_col]
+                .sum().reset_index()
             )
-            fig.update_traces(line=dict(color='#FF6B6B', width=3))
+            daily.columns = ['Date', 'Sales']
+            fig = px.line(daily, x='Date', y='Sales',
+                          title="Daily Sales Trend",
+                          labels={'Sales': 'Doanh số ($)', 'Date': 'Ngày'})
+            fig.update_traces(line=dict(color='#FF6B6B', width=2))
             fig.update_layout(height=400, showlegend=False)
             st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("Date column not found in sales data")
-    
-    except Exception as e:
-        st.error(f"Error creating sales trend: {str(e)}")
+        except Exception as e:
+            st.error(f"Lỗi biểu đồ trend: {e}")
+    elif date_col and units_col:
+        try:
+            daily = (
+                sales_data.groupby(sales_data[date_col].dt.date)[units_col]
+                .sum().reset_index()
+            )
+            daily.columns = ['Date', 'Units']
+            fig = px.line(daily, x='Date', y='Units', title="Daily Units Sold")
+            fig.update_layout(height=400)
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            st.error(f"Lỗi: {e}")
+    else:
+        st.info("Cần cột ngày (Invoice Date / date) và cột doanh số.")
 
 with col2:
-    st.subheader("🏷️ Sales by Category")
-    
-    try:
-        if 'Product' in sales_data.columns:
-            # Group by product and sum sales
-            product_sales = sales_data.groupby('Product')['Total Sales'].sum().sort_values(ascending=False).head(8)
-            
-            # Create bar chart
-            fig = px.bar(
-                x=product_sales.values,
-                y=product_sales.index,
-                orientation='h',
-                title="Top 8 Products by Sales",
-                labels={'x': 'Sales ($)', 'y': 'Product'},
-                color=product_sales.values,
-                color_continuous_scale='Viridis'
+    st.subheader("🏷️ Top Sản phẩm")
+    grp_col = product_col or category_col
+    num_col = sales_col or units_col
+    if grp_col and num_col:
+        try:
+            top = (
+                sales_data.groupby(grp_col)[num_col]
+                .sum().sort_values(ascending=False).head(10)
             )
-            fig.update_layout(height=400, showlegend=False, coloraxis_showscale=False)
+            fig = px.bar(
+                x=top.values, y=top.index, orientation='h',
+                title=f"Top 10 theo {num_col}",
+                labels={'x': num_col, 'y': grp_col},
+                color=top.values, color_continuous_scale='Viridis'
+            )
+            fig.update_layout(height=400, coloraxis_showscale=False)
             st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("Product column not found in sales data")
-    
-    except Exception as e:
-        st.error(f"Error creating product sales chart: {str(e)}")
+        except Exception as e:
+            st.error(f"Lỗi biểu đồ sản phẩm: {e}")
+    else:
+        st.info("Cần cột sản phẩm và cột doanh số / số lượng.")
 
-# Regional and Method Analysis
 st.markdown("---")
 
+# ── Regional + Method ─────────────────────────────────────────────────────────
 col1, col2 = st.columns(2)
 
 with col1:
-    st.subheader("🌍 Regional Performance")
-    
-    try:
-        if 'State' in sales_data.columns:
-            # Group by state and sum sales
-            state_sales = sales_data.groupby('State')['Total Sales'].sum().sort_values(ascending=False).head(10)
-            
-            # Create horizontal bar chart
-            fig = px.bar(
-                x=state_sales.values,
-                y=state_sales.index,
-                orientation='h',
-                title="Top 10 States by Sales",
-                labels={'x': 'Sales ($)', 'y': 'State'},
-                color=state_sales.values,
-                color_continuous_scale='Blues'
+    st.subheader("🌍 Hiệu suất theo khu vực")
+    if region_col and (sales_col or units_col):
+        try:
+            nc = sales_col or units_col
+            region_data = (
+                sales_data.groupby(region_col)[nc]
+                .sum().sort_values(ascending=False).head(12)
             )
-            fig.update_layout(height=400, showlegend=False, coloraxis_showscale=False)
+            fig = px.bar(
+                x=region_data.values, y=region_data.index, orientation='h',
+                title=f"Doanh số theo {region_col}",
+                color=region_data.values, color_continuous_scale='Blues'
+            )
+            fig.update_layout(height=400, coloraxis_showscale=False)
             st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("State column not found in sales data")
-    
-    except Exception as e:
-        st.error(f"Error creating regional chart: {str(e)}")
+        except Exception as e:
+            st.error(f"Lỗi: {e}")
+    else:
+        st.info("Không tìm thấy cột khu vực (State / Region / City).")
 
 with col2:
-    st.subheader("💳 Sales Method Distribution")
-    
-    try:
-        if 'Sales Method' in sales_data.columns:
-            # Group by sales method
-            method_sales = sales_data.groupby('Sales Method')['Total Sales'].sum()
-            
-            # Create pie chart
+    st.subheader("💳 Phân phối kênh bán hàng")
+    if method_col and (sales_col or units_col):
+        try:
+            nc = sales_col or units_col
+            method_data = sales_data.groupby(method_col)[nc].sum()
             fig = px.pie(
-                values=method_sales.values,
-                names=method_sales.index,
-                title="Sales Distribution by Method"
+                values=method_data.values, names=method_data.index,
+                title=f"Phân bổ theo {method_col}", hole=0.35
             )
             fig.update_traces(textposition='inside', textinfo='percent+label')
             fig.update_layout(height=400)
             st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("Sales Method column not found in sales data")
-    
-    except Exception as e:
-        st.error(f"Error creating sales method chart: {str(e)}")
+        except Exception as e:
+            st.error(f"Lỗi: {e}")
+    elif category_col and (sales_col or units_col):
+        try:
+            nc = sales_col or units_col
+            cat_data = sales_data.groupby(category_col)[nc].sum()
+            fig = px.pie(
+                values=cat_data.values, names=cat_data.index,
+                title=f"Phân bổ theo {category_col}", hole=0.35
+            )
+            fig.update_traces(textposition='inside', textinfo='percent+label')
+            fig.update_layout(height=400)
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            st.error(f"Lỗi: {e}")
+    else:
+        st.info("Không tìm thấy cột kênh / danh mục.")
 
-# Inventory Analysis
 st.markdown("---")
-st.header("📦 Inventory Analysis")
 
+# ── Distribution + Margin ────────────────────────────────────────────────────
+st.header("📦 Phân tích phân phối")
 col1, col2 = st.columns(2)
 
 with col1:
-    st.subheader("📊 Unit Sales Distribution")
-    
-    try:
-        if 'Units Sold' in sales_data.columns:
-            # Create histogram of units sold
+    st.subheader("📊 Phân phối số lượng bán")
+    if units_col:
+        try:
             fig = px.histogram(
-                sales_data,
-                x='Units Sold',
-                nbins=30,
-                title="Distribution of Units Sold per Transaction",
-                labels={'Units Sold': 'Units Sold', 'count': 'Frequency'}
+                sales_data, x=units_col, nbins=40,
+                title=f"Phân phối {units_col}",
+                labels={units_col: 'Số lượng', 'count': 'Tần suất'}
             )
             fig.update_traces(marker_color='lightblue', marker_line_color='darkblue', marker_line_width=1)
             fig.update_layout(height=400)
             st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("Units Sold column not found in sales data")
-    
-    except Exception as e:
-        st.error(f"Error creating units distribution chart: {str(e)}")
+        except Exception as e:
+            st.error(f"Lỗi: {e}")
+    else:
+        st.info("Không tìm thấy cột số lượng.")
 
 with col2:
-    st.subheader("💰 Profit Margin Analysis")
-    
-    try:
-        if 'Operating Profit' in sales_data.columns and 'Total Sales' in sales_data.columns:
-            # Calculate profit margin
-            sales_data['Profit Margin'] = (sales_data['Operating Profit'] / sales_data['Total Sales']) * 100
-            
-            # Create scatter plot
+    st.subheader("💰 Phân tích lợi nhuận")
+    if profit_col and sales_col:
+        try:
+            df_plot = sales_data.copy()
+            df_plot['Profit Margin (%)'] = (df_plot[profit_col] / df_plot[sales_col].replace(0, np.nan)) * 100
+            df_plot = df_plot.dropna(subset=['Profit Margin (%)']).sample(min(2000, len(df_plot)))
+            color_col = category_col if category_col else None
             fig = px.scatter(
-                sales_data.sample(min(1000, len(sales_data))),  # Sample for performance
-                x='Total Sales',
-                y='Profit Margin',
-                title="Profit Margin vs Sales Amount",
-                labels={'Total Sales': 'Sales ($)', 'Profit Margin': 'Profit Margin (%)'},
-                opacity=0.6
+                df_plot, x=sales_col, y='Profit Margin (%)',
+                color=color_col,
+                title="Biên lợi nhuận vs Doanh số",
+                opacity=0.5,
+                labels={sales_col: 'Doanh số ($)', 'Profit Margin (%)': 'Biên LN (%)'}
             )
-            fig.update_traces(marker=dict(color='green', size=5))
             fig.update_layout(height=400)
             st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("Profit columns not found in sales data")
-    
+        except Exception as e:
+            st.error(f"Lỗi: {e}")
+    elif sales_col and units_col:
+        try:
+            df_plot = sales_data.sample(min(2000, len(sales_data)))
+            fig = px.scatter(
+                df_plot, x=units_col, y=sales_col,
+                color=category_col if category_col else None,
+                title="Số lượng vs Doanh số",
+                opacity=0.5,
+            )
+            fig.update_layout(height=400)
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            st.error(f"Lỗi: {e}")
+    else:
+        st.info("Cần cột lợi nhuận hoặc cả doanh số và số lượng.")
+
+st.markdown("---")
+
+# ── Monthly trend by category ─────────────────────────────────────────────────
+if date_col and category_col and (sales_col or units_col):
+    st.header("📅 Xu hướng theo tháng & danh mục")
+    try:
+        nc = sales_col or units_col
+        monthly = sales_data.copy()
+        monthly['Month'] = sales_data[date_col].dt.to_period('M').astype(str)
+        monthly_cat = monthly.groupby(['Month', category_col])[nc].sum().reset_index()
+        fig = px.line(
+            monthly_cat, x='Month', y=nc, color=category_col,
+            title=f"Xu hướng theo tháng — {nc}",
+            markers=True
+        )
+        fig.update_layout(height=450, hovermode='x unified', xaxis_tickangle=-45)
+        st.plotly_chart(fig, use_container_width=True)
     except Exception as e:
-        st.error(f"Error creating profit margin chart: {str(e)}")
+        st.error(f"Lỗi: {e}")
+    st.markdown("---")
 
-# Data Table
-st.markdown("---")
-st.header("📋 Detailed Sales Data")
+# ── Data Table ────────────────────────────────────────────────────────────────
+st.header("📋 Dữ liệu chi tiết")
 
-# Add filters
-col1, col2, col3 = st.columns(3)
+# Filters
+filter_cols = st.columns(3)
+filters = {}
+filter_options = [
+    (product_col, "Lọc theo sản phẩm"),
+    (category_col or region_col, "Lọc theo danh mục / khu vực"),
+    (method_col, "Lọc theo kênh bán"),
+]
+for i, (col_name, label) in enumerate(filter_options):
+    if col_name and col_name in sales_data.columns:
+        with filter_cols[i]:
+            vals = ['— Tất cả —'] + sorted(sales_data[col_name].dropna().unique().tolist())
+            sel = st.selectbox(label, vals, key=f"filter_{col_name}")
+            if sel != '— Tất cả —':
+                filters[col_name] = sel
 
-with col1:
-    if 'Product' in sales_data.columns:
-        products = ['All'] + sorted(sales_data['Product'].unique().tolist())
-        selected_product = st.selectbox("Filter by Product", products)
-    else:
-        selected_product = 'All'
-
-with col2:
-    if 'State' in sales_data.columns:
-        states = ['All'] + sorted(sales_data['State'].unique().tolist())
-        selected_state = st.selectbox("Filter by State", states)
-    else:
-        selected_state = 'All'
-
-with col3:
-    if 'Sales Method' in sales_data.columns:
-        methods = ['All'] + sorted(sales_data['Sales Method'].unique().tolist())
-        selected_method = st.selectbox("Filter by Sales Method", methods)
-    else:
-        selected_method = 'All'
-
-# Apply filters
 filtered_data = sales_data.copy()
+for col_name, val in filters.items():
+    filtered_data = filtered_data[filtered_data[col_name] == val]
 
-try:
-    if selected_product != 'All' and 'Product' in filtered_data.columns:
-        filtered_data = filtered_data[filtered_data['Product'] == selected_product]
-    
-    if selected_state != 'All' and 'State' in filtered_data.columns:
-        filtered_data = filtered_data[filtered_data['State'] == selected_state]
-    
-    if selected_method != 'All' and 'Sales Method' in filtered_data.columns:
-        filtered_data = filtered_data[filtered_data['Sales Method'] == selected_method]
-    
-    st.write(f"Showing {len(filtered_data)} records")
-    st.dataframe(filtered_data, use_container_width=True, height=400)
+st.write(f"Hiển thị **{len(filtered_data):,}** / {len(sales_data):,} bản ghi")
+st.dataframe(filtered_data, use_container_width=True, height=400)
 
-except Exception as e:
-    st.error(f"Error filtering data: {str(e)}")
-
-# Export functionality
+# Export
 st.markdown("---")
-col1, col2 = st.columns(2)
-
-with col1:
-    if st.button("📥 Export Filtered Data"):
-        csv = filtered_data.to_csv(index=False)
-        st.download_button(
-            label="Download CSV",
-            data=csv,
-            file_name=f"inventory_data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
-            mime="text/csv"
-        )
-
-with col2:
-    if st.button("📊 Generate Summary Report"):
-        # Create summary report
-        report = []
-        report.append("INVENTORY DASHBOARD SUMMARY REPORT")
-        report.append("=" * 50)
-        report.append(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        report.append(f"Total Records: {len(filtered_data):,}")
-        report.append("")
-        report.append("KEY METRICS:")
-        report.append("-" * 20)
-        
-        if 'Total Sales' in filtered_data.columns:
-            report.append(f"Total Sales: ${filtered_data['Total Sales'].sum():,.2f}")
-        if 'Units Sold' in filtered_data.columns:
-            report.append(f"Units Sold: {filtered_data['Units Sold'].sum():,}")
-        if 'Operating Profit' in filtered_data.columns:
-            report.append(f"Operating Profit: ${filtered_data['Operating Profit'].sum():,.2f}")
-        
-        report_text = "\n".join(report)
-        
-        st.download_button(
-            label="Download Report",
-            data=report_text,
-            file_name=f"dashboard_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
-            mime="text/plain"
-        )
+col_exp1, col_exp2 = st.columns(2)
+with col_exp1:
+    csv = filtered_data.to_csv(index=False)
+    st.download_button(
+        label="📥 Xuất CSV",
+        data=csv,
+        file_name=f"inventory_data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+        mime="text/csv"
+    )
+with col_exp2:
+    report_lines = [
+        "INVENTORY DASHBOARD SUMMARY",
+        "=" * 40,
+        f"Tạo lúc: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        f"Tổng bản ghi: {len(filtered_data):,}",
+        "",
+        "KPIs:",
+        f"  Total Sales: ${total_sales:,.2f}" if sales_col else "",
+        f"  Units Sold: {total_units:,.0f}" if units_col else "",
+        f"  Avg Price: ${avg_price:.2f}" if price_col else "",
+        f"  Operating Profit: ${operating_profit:,.2f}" if profit_col else "",
+        f"  Active SKUs: {unique_products:,}" if product_col else "",
+    ]
+    st.download_button(
+        label="📋 Xuất báo cáo",
+        data="\n".join([l for l in report_lines if l is not None]),
+        file_name=f"dashboard_report_{datetime.now().strftime('%Y%m%d')}.txt",
+        mime="text/plain"
+    )

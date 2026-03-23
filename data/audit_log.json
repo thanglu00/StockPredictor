@@ -89,5 +89,12 @@
     "role": "admin",
     "action": "LOGIN",
     "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-23T18:10:49",
+    "username": "admin",
+    "role": "admin",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
   }
 ]

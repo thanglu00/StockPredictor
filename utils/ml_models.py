@@ -189,16 +189,33 @@ class PromoForecaster:
     Uses sklearn only (no XGBoost/CatBoost required).
     """
 
+    # ── Feature columns matching NB2 Section 3 ──────────────────────────────
+    # NB2 EXCLUDE_COLS = ['date','sku_id','product_name','units_sold','is_promotional',
+    #   'year_month','event_name','invoice_date','sales_id','retailer_id','url','source',
+    #   'source_website','crawled_at','description','images','availability',
+    #   'product_name_clean','breadcrumbs','is_active','is_event']
+    #
+    # CRITICAL: 'event_name' MUST NOT be a feature — it directly encodes the
+    # is_promotional label ('Regular'→0, 'Black Friday...'→1), causing data leakage.
+    #
+    # NB2 CATEGORICAL_FEATURES includes year/month/day_of_week/quarter as categorical.
     CATEGORICAL_COLS = [
         'category_group', 'sales_method', 'region', 'state', 'city',
-        'retailer', 'color', 'brand', 'category', 'event_name'
+        'retailer', 'color', 'brand', 'category',
+        # Time features — treated as categorical per NB2 Section 3
+        'year', 'month', 'day_of_week', 'quarter',
     ]
 
     NUMERICAL_COLS = [
-        'year', 'month', 'day', 'day_of_week', 'quarter', 'is_weekend', 'season',
-        'price_per_unit', 'discount_rate', 'reviews_count', 'average_rating',
+        # Remaining temporal features (not categorical in NB2)
+        'day', 'is_weekend', 'season',
+        # Price / discount
+        'price_per_unit', 'selling_price', 'original_price', 'discount_rate',
+        # Product signals
+        'reviews_count', 'average_rating',
+        # Historical demand signals
         'historical_sales', 'sales_lag_7', 'sales_lag_30', 'rolling_7',
-        'sku_active_flag'
+        'sku_active_flag',
     ]
 
     def __init__(self):
@@ -270,23 +287,40 @@ class PromoForecaster:
 
     def temporal_split(self, df, train_ratio=0.70, val_ratio=0.15):
         """
-        Sort by date and split temporally — no random shuffling.
-        Matches NB2 Section 2 philosophy.
+        Sort by [sku_id, date] then split by DATE CUTOFF — matches NB2 Section 2.
+        Uses date-based boundaries (not index-based) so records with the same date
+        are never split across different sets (prevents boundary data leakage).
+        Verifies both promotional classes exist in training set.
         """
         if 'date' not in df.columns:
             raise ValueError("Column 'date' not found for temporal split")
 
-        df_sorted = df.sort_values('date').reset_index(drop=True)
-        n = len(df_sorted)
-        train_end = int(n * train_ratio)
-        val_end = int(n * (train_ratio + val_ratio))
+        # Sort by [sku_id, date] exactly as NB2 does
+        sort_cols = ['sku_id', 'date'] if 'sku_id' in df.columns else ['date']
+        df_sorted = df.sort_values(sort_cols).reset_index(drop=True)
 
-        train_df = df_sorted.iloc[:train_end].copy()
-        val_df = df_sorted.iloc[train_end:val_end].copy()
-        test_df = df_sorted.iloc[val_end:].copy()
+        # Find date-based cutoffs (not index-based) to avoid splitting the same date
+        unique_dates = df_sorted['date'].sort_values().unique()
+        n_dates = len(unique_dates)
+        train_cutoff_date = unique_dates[int(n_dates * train_ratio)]
+        val_cutoff_date   = unique_dates[int(n_dates * (train_ratio + val_ratio))]
+
+        train_df = df_sorted[df_sorted['date'] <  train_cutoff_date].copy()
+        val_df   = df_sorted[(df_sorted['date'] >= train_cutoff_date) &
+                             (df_sorted['date'] <  val_cutoff_date)].copy()
+        test_df  = df_sorted[df_sorted['date'] >= val_cutoff_date].copy()
+
+        # Class balance check — matches NB2 Section 2 fatal check
+        if 'is_promotional' in train_df.columns:
+            train_classes = train_df['is_promotional'].nunique()
+            if train_classes < 2:
+                raise ValueError(
+                    "Training set has only one class in is_promotional. "
+                    "Adjust train_ratio or check promotional period definitions."
+                )
 
         self.log(
-            f"Temporal split: train={len(train_df):,} "
+            f"Temporal split (date-based): train={len(train_df):,} "
             f"({train_df['date'].min().date()} → {train_df['date'].max().date()}), "
             f"val={len(val_df):,}, test={len(test_df):,}"
         )

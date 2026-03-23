@@ -406,9 +406,20 @@ st.sidebar.write(f"**Khoảng dự đoán:** {fc_min} → {fc_max}")
 st.sidebar.write(f"**Tổng ngày:** {len(forecasts)}")
 active_ver = st.session_state.get("active_model_version", "N/A")
 st.sidebar.write(f"**Model version:** {active_ver}")
-if product_col:
-    n_sku = sales_data[product_col].nunique()
-    st.sidebar.write(f"**Số SKU:** {n_sku}")
-if category_col:
-    n_cat = sales_data[category_col].nunique()
+# Số SKU thực — ưu tiên sku_level_data > product_metadata > category fallback
+_sl6 = st.session_state.get("sku_level_data")
+_pm6 = st.session_state.get("product_metadata")
+if _sl6 is not None and isinstance(_sl6, pd.DataFrame):
+    _idc6 = next((c for c in ["sku_id", "sku"] if c in _sl6.columns), None)
+    n_sku = int(_sl6[_idc6].nunique()) if _idc6 else len(_sl6)
+    st.sidebar.write(f"**Số SKU:** {n_sku:,}")
+elif _pm6 is not None and isinstance(_pm6, pd.DataFrame):
+    _idc6 = next((c for c in ["sku", "SKU"] if c in _pm6.columns), None)
+    n_sku = int(_pm6[_idc6].nunique()) if _idc6 else len(_pm6)
+    st.sidebar.write(f"**Số SKU:** {n_sku:,}")
+elif product_col:
+    n_cat = int(sales_data[product_col].nunique())
+    st.sidebar.write(f"**Category Groups:** {n_cat}")
+if category_col and category_col != product_col:
+    n_cat = int(sales_data[category_col].nunique())
     st.sidebar.write(f"**Số danh mục:** {n_cat}")

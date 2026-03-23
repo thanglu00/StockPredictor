@@ -107,9 +107,31 @@ has_data = st.session_state.sales_data is not None
 sales_df = st.session_state.sales_data
 
 c1.metric("Dữ liệu", "✅ Sẵn sàng" if has_data else "❌ Chưa tải")
-n_sku = sales_df["Product"].nunique() if has_data and "Product" in sales_df.columns else 0
-c2.metric("Số SKU", f"{n_sku:,}")
-total_sales = sales_df["Total Sales"].sum() if has_data and "Total Sales" in sales_df.columns else 0
+
+# Số SKU thực — ưu tiên sku_level_data > product_metadata > fallback category count
+_sl = st.session_state.get("sku_level_data")
+_pm = st.session_state.get("product_metadata")
+if _sl is not None and isinstance(_sl, pd.DataFrame):
+    _idc = next((c for c in ["sku_id", "sku"] if c in _sl.columns), None)
+    n_sku = int(_sl[_idc].nunique()) if _idc else len(_sl)
+    _sku_lbl = "Số SKU"
+elif _pm is not None and isinstance(_pm, pd.DataFrame):
+    _idc = next((c for c in ["sku", "SKU"] if c in _pm.columns), None)
+    n_sku = int(_pm[_idc].nunique()) if _idc else len(_pm)
+    _sku_lbl = "Số SKU"
+elif has_data:
+    _pc = next((c for c in ["Product", "product", "name", "SKU"] if c in sales_df.columns), None)
+    n_sku = int(sales_df[_pc].nunique()) if _pc else 0
+    _sku_lbl = "Category Groups"
+else:
+    n_sku = 0
+    _sku_lbl = "Số SKU"
+c2.metric(_sku_lbl, f"{n_sku:,}")
+
+# Doanh số — tự detect cột sales
+_sc = next((c for c in ["Total Sales", "total_sales", "Sales", "Revenue", "revenue"]
+            if has_data and c in sales_df.columns), None)
+total_sales = float(sales_df[_sc].sum()) if _sc else 0
 c3.metric("Doanh số lịch sử", f"${total_sales:,.0f}")
 c4.metric("Model đã lưu", len(models))
 active_ver = model_registry.get_active_version()
@@ -121,26 +143,31 @@ st.markdown("---")
 if has_data:
     col1, col2 = st.columns(2)
 
+    # Dynamic column detection for charts
+    _date_c  = next((c for c in ["Invoice Date", "invoice_date", "Date", "date", "Order Date"] if c in sales_df.columns), None)
+    _prod_c  = next((c for c in ["Product", "product", "name", "SKU"] if c in sales_df.columns), None)
+
     with col1:
-        if "Invoice Date" in sales_df.columns:
+        if _date_c and _sc:
             try:
-                by_date = sales_df.groupby("Invoice Date")["Total Sales"].sum().reset_index()
-                fig = px.line(by_date, x="Invoice Date", y="Total Sales",
+                by_date = sales_df.groupby(_date_c)[_sc].sum().reset_index()
+                fig = px.line(by_date, x=_date_c, y=_sc,
                               title="Xu hướng doanh số",
-                              labels={"Total Sales": "Doanh số ($)"})
+                              labels={_sc: "Doanh số ($)"})
                 fig.update_layout(height=360)
                 st.plotly_chart(fig, use_container_width=True)
             except Exception:
                 pass
 
     with col2:
-        if "Product" in sales_df.columns:
+        if _prod_c and _sc:
             try:
-                top = (sales_df.groupby("Product")["Total Sales"]
+                top = (sales_df.groupby(_prod_c)[_sc]
                        .sum().sort_values(ascending=False).head(10))
+                _chart_title = "Top SKU theo doanh số" if _sku_lbl == "Số SKU" else "Top Category Groups theo doanh số"
                 fig = px.bar(x=top.values, y=top.index, orientation="h",
-                             title="Top 10 SKU theo doanh số",
-                             labels={"x": "Doanh số ($)", "y": "SKU"},
+                             title=_chart_title,
+                             labels={"x": "Doanh số ($)", "y": _prod_c},
                              color=top.values, color_continuous_scale="Blues")
                 fig.update_layout(height=360, coloraxis_showscale=False)
                 st.plotly_chart(fig, use_container_width=True)
@@ -148,13 +175,13 @@ if has_data:
                 pass
 
     # Category breakdown
-    cat_col = next((c for c in ["Product Category", "Category", "Retailer"]
+    cat_col = next((c for c in ["Product Category", "Category", "Retailer", "category"]
                     if c in sales_df.columns), None)
-    if cat_col and "Total Sales" in sales_df.columns:
+    if cat_col and _sc:
         col3, col4 = st.columns(2)
         with col3:
-            cat_data = sales_df.groupby(cat_col)["Total Sales"].sum().reset_index()
-            fig3 = px.pie(cat_data, names=cat_col, values="Total Sales",
+            cat_data = sales_df.groupby(cat_col)[_sc].sum().reset_index()
+            fig3 = px.pie(cat_data, names=cat_col, values=_sc,
                           title="Doanh số theo danh mục", hole=0.35)
             fig3.update_layout(height=360)
             st.plotly_chart(fig3, use_container_width=True)

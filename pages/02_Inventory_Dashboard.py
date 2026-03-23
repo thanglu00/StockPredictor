@@ -52,8 +52,12 @@ avg_price       = float(sales_data[price_col].mean())     if price_col  else (to
 operating_profit= float(sales_data[profit_col].sum())     if profit_col else 0
 
 # ── Active SKU count logic ─────────────────────────────────────────────────
-# Priority: sku_level_data (exploded product catalog) > product_metadata rows
-# > product_col only if it differs clearly from category_col
+# Theo notebook_01.py:
+#   • sales_data['name'] / ['Product'] = 6 tên nhóm category, KHÔNG phải SKU
+#   • product_metadata['sku'] = ID SKU thực từ adidas_usa.csv (hàng nghìn sản phẩm)
+#   • sku_level_data['sku_id'] = sau explosion, mỗi sku_id là 1 SKU riêng biệt
+#
+# Ưu tiên: sku_level_data > product_metadata > cột category từ sales_data
 _sku_label = "Active SKUs"
 _sku_count = 0
 
@@ -61,25 +65,32 @@ _sku_level = st.session_state.get("sku_level_data")
 _meta      = st.session_state.get("product_metadata")
 
 if _sku_level is not None and isinstance(_sku_level, pd.DataFrame):
-    # SKU-level data từ explosion pipeline — mỗi sku_id là 1 SKU thực
-    _id_col = next((c for c in ["sku_id", "sku", "name", "product_name"] if c in _sku_level.columns), None)
-    _sku_count = int(_sku_level[_id_col].nunique()) if _id_col else len(_sku_level)
-    _sku_label = "Active SKUs (catalog)"
+    # Sau explosion pipeline (NB1): sku_id là SKU thực từ adidas_usa.csv
+    _id_col = next((c for c in ["sku_id", "sku"] if c in _sku_level.columns), None)
+    if _id_col:
+        _sku_count = int(_sku_level[_id_col].nunique())
+    else:
+        _sku_count = len(_sku_level)
+    _sku_label = "Active SKUs"
+
 elif _meta is not None and isinstance(_meta, pd.DataFrame):
-    # Product metadata — mỗi dòng là 1 SKU
-    _sku_count = len(_meta)
-    _sku_label = "Active SKUs (metadata)"
-elif product_col and product_col != category_col:
-    # Dùng product_col từ sales_data nếu không trùng category
-    _sku_count = int(sales_data[product_col].nunique())
-    _sku_label = "Products"
-elif product_col:
-    # product_col trùng category_col — hiển thị category
-    _sku_count = int(sales_data[product_col].nunique())
-    _sku_label = "Categories"
+    # Product metadata chưa explosion: cột 'sku' trong adidas_usa.csv
+    _id_col = next((c for c in ["sku", "SKU"] if c in _meta.columns), None)
+    if _id_col:
+        _sku_count = int(_meta[_id_col].nunique())
+    else:
+        _sku_count = len(_meta)
+    _sku_label = "Active SKUs"
+
 else:
-    _sku_count = len(sales_data)
-    _sku_label = "Records"
+    # Chỉ có sales_data: cột product/name chứa 6 tên category group, KHÔNG phải SKU
+    # Hiển thị đúng là "Category Groups" thay vì "Active SKUs"
+    if product_col:
+        _sku_count = int(sales_data[product_col].nunique())
+        _sku_label = "Category Groups"
+    else:
+        _sku_count = 0
+        _sku_label = "Category Groups"
 
 with col1:
     st.metric("Total Sales Revenue", f"${total_sales:,.0f}", delta=f"+{total_sales*0.15:,.0f}")

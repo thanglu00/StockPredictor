@@ -27,6 +27,14 @@ Preferred communication style: Simple, everyday language.
 - **File-Based Input**: Accepts Excel and CSV files for data import
 - **No Persistent Database**: Currently operates without a permanent database backend
 
+## ML Pipeline (NB1+NB2+NB3 approach)
+
+### Two-Stage Promotional Forecasting
+- **NB1 (Data Prep)**: `DataProcessor.explode_to_sku_level()` maps category names → individual SKUs using breadcrumb parsing + `reviews_count` weighting. `engineer_sku_features()` adds time features, lag features (7/30 day), rolling mean, and promotional flags (Black Friday, Holiday Sale, etc.)
+- **NB2 (Training)**: `PromoForecaster` in `utils/ml_models.py` implements temporal split (no random shuffling). Stage 1: promotional classification (RF/GB/LogReg). Stage 2: quantity regression on promotional records only (RF/GB/LR/Ridge).
+- **NB3 (Evaluation)**: Confusion matrix, business impact (TP/FP/FN), opportunity capture rate shown in UI.
+- Models saved via `model_registry.save_model(..., extra={"promo_forecaster": forecaster})`
+
 ## Key Components
 
 ### 1. Main Application (app.py)

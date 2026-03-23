@@ -1,20 +1,24 @@
 import pandas as pd
 import numpy as np
 from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
-from sklearn.linear_model import LinearRegression, Ridge, Lasso
-from sklearn.model_selection import train_test_split, cross_val_score, GridSearchCV
-from sklearn.preprocessing import StandardScaler, LabelEncoder, MinMaxScaler
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, mean_absolute_percentage_error
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.linear_model import LinearRegression, Ridge, LogisticRegression
+from sklearn.model_selection import cross_val_score
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.metrics import (
+    mean_absolute_error, mean_squared_error, r2_score,
+    f1_score, precision_score, recall_score, accuracy_score, roc_auc_score
+)
 from datetime import datetime, timedelta
 import warnings
 warnings.filterwarnings('ignore')
 
+
+# =============================================================================
+# ORIGINAL MLForecaster (kept for backward compat with model registry)
+# =============================================================================
+
 class MLForecaster:
-    """
-    Machine Learning forecasting system for warehouse demand prediction
-    Supports multiple algorithms and automated model selection
-    """
-    
     def __init__(self):
         self.models = {}
         self.best_model = None
@@ -23,418 +27,76 @@ class MLForecaster:
         self.target_name = None
         self.model_performance = {}
         self.training_log = []
-    
+
     def log_step(self, message):
-        """Log training steps"""
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.training_log.append(f"[{timestamp}] {message}")
-    
+
     def prepare_features(self, data, target_column='Total Sales'):
-        """
-        Prepare features for machine learning
-        """
         try:
             self.log_step("Starting feature preparation")
-            
-            # Make a copy of the data
             feature_data = data.copy()
-            
-            # Handle missing values
-            initial_missing = feature_data.isnull().sum().sum()
             feature_data = feature_data.fillna(0)
-            self.log_step(f"Filled {initial_missing} missing values with 0")
-            
-            # Encode categorical variables
+
             categorical_columns = feature_data.select_dtypes(include=['object']).columns
             label_encoders = {}
-            
             for col in categorical_columns:
-                if col != 'Invoice Date':  # Skip date columns
+                if col != 'Invoice Date':
                     try:
                         le = LabelEncoder()
                         feature_data[f'{col}_encoded'] = le.fit_transform(feature_data[col].astype(str))
                         label_encoders[col] = le
-                        self.log_step(f"Encoded categorical column: {col}")
-                    except Exception as e:
-                        self.log_step(f"Warning: Could not encode {col}: {str(e)}")
-            
-            # Select numeric features
+                    except Exception:
+                        pass
+
             numeric_columns = feature_data.select_dtypes(include=[np.number]).columns.tolist()
-            
-            # Remove target from features
             if target_column in numeric_columns:
                 features = [col for col in numeric_columns if col != target_column]
                 target = feature_data[target_column]
             else:
                 raise ValueError(f"Target column '{target_column}' not found in data")
-            
-            # Create feature matrix
+
             X = feature_data[features]
             y = target
-            
             self.feature_names = features
             self.target_name = target_column
-            
-            self.log_step(f"Feature preparation completed. Shape: {X.shape}")
             return X, y, label_encoders
-            
         except Exception as e:
-            self.log_step(f"Error in feature preparation: {str(e)}")
+            self.log_step(f"Error: {str(e)}")
             raise
-    
-    def train_models(self, X, y, test_size=0.2, cv_folds=5):
-        """
-        Train multiple ML models and compare performance
-        """
-        try:
-            self.log_step("Starting model training")
-            
-            # Split data
-            X_train, X_test, y_train, y_test = train_test_split(
-                X, y, test_size=test_size, random_state=42
-            )
-            
-            # Scale features
-            self.scaler = StandardScaler()
-            X_train_scaled = self.scaler.fit_transform(X_train)
-            X_test_scaled = self.scaler.transform(X_test)
-            
-            # Define models to train
-            model_configs = {
-                'Random Forest': {
-                    'model': RandomForestRegressor(n_estimators=100, random_state=42),
-                    'params': {
-                        'n_estimators': [50, 100, 200],
-                        'max_depth': [10, 20, None],
-                        'min_samples_split': [2, 5, 10]
-                    }
-                },
-                'Gradient Boosting': {
-                    'model': GradientBoostingRegressor(n_estimators=100, random_state=42),
-                    'params': {
-                        'n_estimators': [50, 100, 200],
-                        'learning_rate': [0.01, 0.1, 0.2],
-                        'max_depth': [3, 5, 7]
-                    }
-                },
-                'Linear Regression': {
-                    'model': LinearRegression(),
-                    'params': {}
-                },
-                'Ridge Regression': {
-                    'model': Ridge(random_state=42),
-                    'params': {
-                        'alpha': [0.1, 1.0, 10.0, 100.0]
-                    }
-                }
-            }
-            
-            best_score = -np.inf
-            
-            # Train each model
-            for model_name, config in model_configs.items():
-                try:
-                    self.log_step(f"Training {model_name}")
-                    
-                    model = config['model']
-                    params = config['params']
-                    
-                    # Use GridSearchCV if parameters are specified
-                    if params:
-                        grid_search = GridSearchCV(
-                            model, params, cv=cv_folds, scoring='r2', n_jobs=-1
-                        )
-                        grid_search.fit(X_train_scaled, y_train)
-                        best_model = grid_search.best_estimator_
-                        self.log_step(f"Best parameters for {model_name}: {grid_search.best_params_}")
-                    else:
-                        best_model = model
-                        best_model.fit(X_train_scaled, y_train)
-                    
-                    # Make predictions
-                    y_pred_train = best_model.predict(X_train_scaled)
-                    y_pred_test = best_model.predict(X_test_scaled)
-                    
-                    # Calculate metrics
-                    metrics = self.calculate_metrics(y_train, y_pred_train, y_test, y_pred_test)
-                    
-                    # Cross-validation
-                    cv_scores = cross_val_score(best_model, X_train_scaled, y_train, cv=cv_folds, scoring='r2')
-                    metrics['cv_mean'] = cv_scores.mean()
-                    metrics['cv_std'] = cv_scores.std()
-                    
-                    # Store model and performance
-                    self.models[model_name] = best_model
-                    self.model_performance[model_name] = metrics
-                    
-                    # Track best model
-                    if metrics['test_r2'] > best_score:
-                        best_score = metrics['test_r2']
-                        self.best_model = best_model
-                        self.best_model_name = model_name
-                    
-                    self.log_step(f"{model_name} - Test R²: {metrics['test_r2']:.3f}")
-                    
-                except Exception as e:
-                    self.log_step(f"Error training {model_name}: {str(e)}")
-                    continue
-            
-            if self.best_model is not None:
-                self.log_step(f"Best model: {self.best_model_name} (R²: {best_score:.3f})")
-            else:
-                raise ValueError("No models were successfully trained")
-            
-            return X_test, y_test, self.scaler.transform(X_test)
-            
-        except Exception as e:
-            self.log_step(f"Error in model training: {str(e)}")
-            raise
-    
+
     def calculate_metrics(self, y_train, y_pred_train, y_test, y_pred_test):
-        """
-        Calculate comprehensive performance metrics
-        """
         metrics = {}
-        
-        # Training metrics
         metrics['train_mae'] = mean_absolute_error(y_train, y_pred_train)
-        metrics['train_rmse'] = np.sqrt(mean_squared_error(y_train, y_pred_train))
-        metrics['train_r2'] = r2_score(y_train, y_pred_train)
-        
-        # Test metrics
+        metrics['train_rmse'] = float(np.sqrt(mean_squared_error(y_train, y_pred_train)))
+        metrics['train_r2'] = float(r2_score(y_train, y_pred_train))
         metrics['test_mae'] = mean_absolute_error(y_test, y_pred_test)
-        metrics['test_rmse'] = np.sqrt(mean_squared_error(y_test, y_pred_test))
-        metrics['test_r2'] = r2_score(y_test, y_pred_test)
-        
-        # Additional metrics
+        metrics['test_rmse'] = float(np.sqrt(mean_squared_error(y_test, y_pred_test)))
+        metrics['test_r2'] = float(r2_score(y_test, y_pred_test))
         try:
-            metrics['train_mape'] = mean_absolute_percentage_error(y_train, y_pred_train)
-            metrics['test_mape'] = mean_absolute_percentage_error(y_test, y_pred_test)
+            from sklearn.metrics import mean_absolute_percentage_error
+            metrics['train_mape'] = float(mean_absolute_percentage_error(y_train, y_pred_train))
+            metrics['test_mape'] = float(mean_absolute_percentage_error(y_test, y_pred_test))
         except:
             metrics['train_mape'] = 0
             metrics['test_mape'] = 0
-        
-        # Overfitting indicator
         metrics['overfitting_ratio'] = metrics['train_r2'] - metrics['test_r2']
-        
         return metrics
-    
-    def generate_forecasts(self, data, forecast_days=30):
-        """
-        Generate demand forecasts for future periods
-        """
-        try:
-            if self.best_model is None:
-                raise ValueError("No trained model available. Please train a model first.")
-            
-            self.log_step(f"Generating {forecast_days}-day forecast")
-            
-            # Get the last date from the data
-            if 'Invoice Date' in data.columns:
-                last_date = pd.to_datetime(data['Invoice Date']).max()
-            else:
-                last_date = datetime.now()
-            
-            # Create future dates
-            future_dates = pd.date_range(
-                start=last_date + timedelta(days=1),
-                periods=forecast_days,
-                freq='D'
-            )
-            
-            # Create future feature matrix
-            future_features = self.create_future_features(data, future_dates)
-            
-            # Scale features
-            future_features_scaled = self.scaler.transform(future_features)
-            
-            # Generate predictions
-            predictions = self.best_model.predict(future_features_scaled)
-            
-            # Create forecast DataFrame
-            forecast_df = pd.DataFrame({
-                'Date': future_dates,
-                'Predicted_Sales': predictions
-            })
-            
-            # Add confidence intervals (approximate)
-            forecast_df['Lower_Bound'] = predictions * 0.8
-            forecast_df['Upper_Bound'] = predictions * 1.2
-            
-            self.log_step(f"Forecast generation completed")
-            return forecast_df
-            
-        except Exception as e:
-            self.log_step(f"Error generating forecasts: {str(e)}")
-            raise
-    
-    def create_future_features(self, historical_data, future_dates):
-        """
-        Create feature matrix for future dates
-        """
-        try:
-            # Create base future DataFrame
-            future_df = pd.DataFrame({'Invoice Date': future_dates})
-            
-            # Add date-based features
-            future_df['Year'] = future_df['Invoice Date'].dt.year
-            future_df['Month'] = future_df['Invoice Date'].dt.month
-            future_df['Day'] = future_df['Invoice Date'].dt.day
-            future_df['DayOfWeek'] = future_df['Invoice Date'].dt.dayofweek
-            future_df['Quarter'] = future_df['Invoice Date'].dt.quarter
-            future_df['WeekOfYear'] = future_df['Invoice Date'].dt.isocalendar().week
-            future_df['IsWeekend'] = future_df['DayOfWeek'].isin([5, 6]).astype(int)
-            
-            # For other features, use historical averages or most recent values
-            for feature in self.feature_names:
-                if feature not in future_df.columns:
-                    if feature in historical_data.columns:
-                        # Use mean for numeric features
-                        if historical_data[feature].dtype in ['int64', 'float64']:
-                            future_df[feature] = historical_data[feature].mean()
-                        else:
-                            # Use mode for categorical features
-                            mode_value = historical_data[feature].mode()
-                            if len(mode_value) > 0:
-                                future_df[feature] = mode_value[0]
-                            else:
-                                future_df[feature] = 0
-                    else:
-                        future_df[feature] = 0
-            
-            # Select only the features used in training
-            future_features = future_df[self.feature_names].fillna(0)
-            
-            return future_features
-            
-        except Exception as e:
-            self.log_step(f"Error creating future features: {str(e)}")
-            raise
-    
-    def detect_demand_spikes(self, forecast_df, threshold_multiplier=1.5):
-        """
-        Detect demand spikes in forecasted data
-        """
-        try:
-            self.log_step("Detecting demand spikes")
-            
-            # Calculate moving average
-            forecast_df['Moving_Avg_7'] = forecast_df['Predicted_Sales'].rolling(
-                window=7, center=True, min_periods=1
-            ).mean()
-            
-            # Define spike threshold
-            forecast_df['Spike_Threshold'] = forecast_df['Moving_Avg_7'] * threshold_multiplier
-            
-            # Identify spikes
-            forecast_df['Is_Spike'] = forecast_df['Predicted_Sales'] > forecast_df['Spike_Threshold']
-            
-            # Calculate spike intensity
-            forecast_df['Spike_Intensity'] = np.where(
-                forecast_df['Is_Spike'],
-                (forecast_df['Predicted_Sales'] / forecast_df['Moving_Avg_7'] - 1) * 100,
-                0
-            )
-            
-            spike_count = forecast_df['Is_Spike'].sum()
-            self.log_step(f"Detected {spike_count} potential demand spikes")
-            
-            return forecast_df
-            
-        except Exception as e:
-            self.log_step(f"Error detecting spikes: {str(e)}")
-            return forecast_df
-    
-    def calculate_inventory_recommendations(self, forecast_df, safety_stock_multiplier=1.2):
-        """
-        Calculate inventory recommendations based on forecasts
-        """
-        try:
-            self.log_step("Calculating inventory recommendations")
-            
-            # Base recommendation on predicted sales
-            forecast_df['Recommended_Stock'] = forecast_df['Predicted_Sales'] * safety_stock_multiplier
-            
-            # Increase recommendations for spike days
-            forecast_df['Recommended_Stock'] = np.where(
-                forecast_df['Is_Spike'],
-                forecast_df['Recommended_Stock'] * 1.5,
-                forecast_df['Recommended_Stock']
-            )
-            
-            # Add action recommendations
-            forecast_df['Action'] = np.where(
-                forecast_df['Is_Spike'],
-                'INCREASE_STOCK',
-                'STANDARD'
-            )
-            
-            # Add priority levels
-            high_priority = forecast_df['Predicted_Sales'] > forecast_df['Predicted_Sales'].quantile(0.8)
-            medium_priority = forecast_df['Predicted_Sales'] > forecast_df['Predicted_Sales'].quantile(0.6)
-            
-            forecast_df['Priority'] = np.where(
-                high_priority, 'HIGH',
-                np.where(medium_priority, 'MEDIUM', 'LOW')
-            )
-            
-            self.log_step("Inventory recommendations calculated")
-            return forecast_df
-            
-        except Exception as e:
-            self.log_step(f"Error calculating recommendations: {str(e)}")
-            return forecast_df
-    
-    def get_model_summary(self):
-        """
-        Get a summary of all trained models
-        """
-        if not self.model_performance:
-            return "No models have been trained yet."
-        
-        summary = []
-        summary.append("MODEL PERFORMANCE SUMMARY")
-        summary.append("=" * 40)
-        
-        for model_name, metrics in self.model_performance.items():
-            summary.append(f"\n{model_name}:")
-            summary.append("-" * len(model_name))
-            summary.append(f"  Test R²: {metrics['test_r2']:.3f}")
-            summary.append(f"  Test MAE: ${metrics['test_mae']:,.0f}")
-            summary.append(f"  Test RMSE: ${metrics['test_rmse']:,.0f}")
-            summary.append(f"  CV Score: {metrics['cv_mean']:.3f} (±{metrics['cv_std']:.3f})")
-            summary.append(f"  Overfitting: {metrics['overfitting_ratio']:.3f}")
-        
-        if self.best_model is not None:
-            summary.append(f"\nBest Model: {self.best_model_name}")
-        
-        return "\n".join(summary)
-    
+
     def get_feature_importance(self, top_n=15):
-        """
-        Get feature importance for the best model (if available)
-        """
         if self.best_model is None:
             return None
-        
         if hasattr(self.best_model, 'feature_importances_'):
             importances = self.best_model.feature_importances_
-            feature_importance_df = pd.DataFrame({
+            return pd.DataFrame({
                 'Feature': self.feature_names,
                 'Importance': importances
             }).sort_values('Importance', ascending=False).head(top_n)
-            
-            return feature_importance_df
-        else:
-            return None
-    
+        return None
+
     def save_model(self, filepath):
-        """
-        Save the trained model and scaler
-        """
         try:
             import joblib
-            
             model_data = {
                 'best_model': self.best_model,
                 'scaler': self.scaler,
@@ -443,34 +105,541 @@ class MLForecaster:
                 'model_performance': self.model_performance,
                 'best_model_name': getattr(self, 'best_model_name', None)
             }
-            
             joblib.dump(model_data, filepath)
-            self.log_step(f"Model saved to {filepath}")
             return True
-            
         except Exception as e:
-            self.log_step(f"Error saving model: {str(e)}")
+            self.log_step(f"Error saving: {str(e)}")
             return False
-    
+
     def load_model(self, filepath):
-        """
-        Load a saved model and scaler
-        """
         try:
             import joblib
-            
             model_data = joblib.load(filepath)
-            
             self.best_model = model_data['best_model']
             self.scaler = model_data['scaler']
             self.feature_names = model_data['feature_names']
             self.target_name = model_data['target_name']
             self.model_performance = model_data['model_performance']
             self.best_model_name = model_data.get('best_model_name', 'Unknown')
-            
-            self.log_step(f"Model loaded from {filepath}")
             return True
-            
         except Exception as e:
-            self.log_step(f"Error loading model: {str(e)}")
+            self.log_step(f"Error loading: {str(e)}")
             return False
+
+    def generate_forecasts(self, data, forecast_days=30):
+        if self.best_model is None:
+            raise ValueError("No trained model available.")
+        if 'Invoice Date' in data.columns:
+            last_date = pd.to_datetime(data['Invoice Date']).max()
+        else:
+            last_date = datetime.now()
+        future_dates = pd.date_range(
+            start=last_date + timedelta(days=1), periods=forecast_days, freq='D'
+        )
+        future_df = pd.DataFrame({'Invoice Date': future_dates})
+        future_df['Year'] = future_df['Invoice Date'].dt.year
+        future_df['Month'] = future_df['Invoice Date'].dt.month
+        future_df['Day'] = future_df['Invoice Date'].dt.day
+        future_df['DayOfWeek'] = future_df['Invoice Date'].dt.dayofweek
+        future_df['Quarter'] = future_df['Invoice Date'].dt.quarter
+
+        for feature in self.feature_names:
+            if feature not in future_df.columns:
+                if feature in data.columns:
+                    if data[feature].dtype in ['int64', 'float64']:
+                        future_df[feature] = data[feature].mean()
+                    else:
+                        mode_value = data[feature].mode()
+                        future_df[feature] = mode_value[0] if len(mode_value) > 0 else 0
+                else:
+                    future_df[feature] = 0
+
+        X_future = future_df[self.feature_names].fillna(0)
+        if self.scaler:
+            X_future = self.scaler.transform(X_future)
+        predictions = self.best_model.predict(X_future)
+
+        return pd.DataFrame({
+            'Date': future_dates,
+            'Predicted_Sales': predictions,
+            'Lower_Bound': predictions * 0.8,
+            'Upper_Bound': predictions * 1.2
+        })
+
+
+# =============================================================================
+# NEW: PromoForecaster — Two-Stage Promotional Forecasting (NB2 approach)
+# =============================================================================
+
+class PromoForecaster:
+    """
+    Two-stage promotional forecasting:
+      Stage 1: Classify if a SKU-day is promotional (Classifier)
+      Stage 2: Predict units_sold for promotional SKU-days (Regressor)
+
+    Implements temporal split (not random) as per NB2.
+    Uses sklearn only (no XGBoost/CatBoost required).
+    """
+
+    CATEGORICAL_COLS = [
+        'category_group', 'sales_method', 'region', 'state', 'city',
+        'retailer', 'color', 'brand', 'category', 'event_name'
+    ]
+
+    NUMERICAL_COLS = [
+        'year', 'month', 'day', 'day_of_week', 'quarter', 'is_weekend', 'season',
+        'price_per_unit', 'discount_rate', 'reviews_count', 'average_rating',
+        'historical_sales', 'sales_lag_7', 'sales_lag_30', 'rolling_7',
+        'sku_active_flag'
+    ]
+
+    def __init__(self):
+        self.cls_model = None
+        self.reg_model = None
+        self.cls_scaler = StandardScaler()
+        self.reg_scaler = StandardScaler()
+        self.label_encoders = {}
+        self.feature_cols = []
+        self.cat_cols_used = []
+        self.num_cols_used = []
+        self.cls_needs_scale = False
+        self.reg_needs_scale = False
+        self.cls_algorithm = None
+        self.reg_algorithm = None
+        self.cls_metrics = {}
+        self.reg_metrics = {}
+        self.training_log = []
+
+    def log(self, msg):
+        self.training_log.append(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
+
+    # ── Feature preparation ──────────────────────────────────────────────────
+
+    def _get_available_cols(self, df):
+        cat_cols = [c for c in self.CATEGORICAL_COLS if c in df.columns]
+        num_cols = [c for c in self.NUMERICAL_COLS if c in df.columns]
+        return cat_cols, num_cols
+
+    def _encode_features(self, df, cat_cols, fit=True):
+        """Label-encode categoricals, return encoded array"""
+        df_enc = df.copy()
+        for col in cat_cols:
+            df_enc[col] = df_enc[col].fillna('Unknown').astype(str)
+            if fit:
+                le = LabelEncoder()
+                df_enc[col] = le.fit_transform(df_enc[col])
+                self.label_encoders[col] = le
+            else:
+                le = self.label_encoders.get(col)
+                if le:
+                    df_enc[col] = df_enc[col].map(
+                        lambda x, le=le: le.transform([x])[0] if x in le.classes_ else -1
+                    )
+                else:
+                    df_enc[col] = 0
+        return df_enc
+
+    def build_feature_matrix(self, df, fit_encoders=True):
+        """Build X, y_cls, y_reg from feature-engineered DataFrame"""
+        cat_cols, num_cols = self._get_available_cols(df)
+        self.cat_cols_used = cat_cols
+        self.num_cols_used = num_cols
+        self.feature_cols = cat_cols + num_cols
+
+        df_enc = self._encode_features(df, cat_cols, fit=fit_encoders)
+
+        for col in num_cols:
+            df_enc[col] = pd.to_numeric(df_enc[col], errors='coerce').fillna(0)
+
+        X = df_enc[self.feature_cols].values.astype(float)
+        y_cls = df['is_promotional'].values.astype(int) if 'is_promotional' in df.columns else None
+        y_reg = df['units_sold'].values.astype(float) if 'units_sold' in df.columns else None
+
+        self.log(f"Feature matrix: {X.shape}, cat={len(cat_cols)}, num={len(num_cols)}")
+        return X, y_cls, y_reg
+
+    # ── Temporal split ───────────────────────────────────────────────────────
+
+    def temporal_split(self, df, train_ratio=0.70, val_ratio=0.15):
+        """
+        Sort by date and split temporally — no random shuffling.
+        Matches NB2 Section 2 philosophy.
+        """
+        if 'date' not in df.columns:
+            raise ValueError("Column 'date' not found for temporal split")
+
+        df_sorted = df.sort_values('date').reset_index(drop=True)
+        n = len(df_sorted)
+        train_end = int(n * train_ratio)
+        val_end = int(n * (train_ratio + val_ratio))
+
+        train_df = df_sorted.iloc[:train_end].copy()
+        val_df = df_sorted.iloc[train_end:val_end].copy()
+        test_df = df_sorted.iloc[val_end:].copy()
+
+        self.log(
+            f"Temporal split: train={len(train_df):,} "
+            f"({train_df['date'].min().date()} → {train_df['date'].max().date()}), "
+            f"val={len(val_df):,}, test={len(test_df):,}"
+        )
+        return train_df, val_df, test_df
+
+    # ── Stage 1: Classification ──────────────────────────────────────────────
+
+    def _make_classifier(self, algorithm):
+        if algorithm == 'Random Forest':
+            self.cls_needs_scale = False
+            return RandomForestClassifier(
+                n_estimators=150, max_depth=12, class_weight='balanced',
+                random_state=42, n_jobs=-1
+            )
+        elif algorithm == 'Gradient Boosting':
+            self.cls_needs_scale = False
+            return GradientBoostingClassifier(
+                n_estimators=100, max_depth=5, learning_rate=0.1,
+                random_state=42
+            )
+        elif algorithm == 'Logistic Regression':
+            self.cls_needs_scale = True
+            return LogisticRegression(
+                max_iter=500, class_weight='balanced', random_state=42
+            )
+        else:
+            self.cls_needs_scale = False
+            return RandomForestClassifier(
+                n_estimators=100, class_weight='balanced', random_state=42
+            )
+
+    def train_stage1(self, X_train, y_train, X_val, y_val, algorithm='Random Forest'):
+        """Train promotional classifier. Returns val metrics dict."""
+        self.cls_algorithm = algorithm
+        model = self._make_classifier(algorithm)
+
+        if self.cls_needs_scale:
+            X_tr = self.cls_scaler.fit_transform(X_train)
+            X_v = self.cls_scaler.transform(X_val)
+        else:
+            X_tr, X_v = X_train, X_val
+
+        model.fit(X_tr, y_train)
+        y_pred = model.predict(X_v)
+
+        n_classes = len(np.unique(y_val))
+        metrics = {
+            'accuracy': float(accuracy_score(y_val, y_pred)),
+            'precision': float(precision_score(y_val, y_pred, zero_division=0)),
+            'recall': float(recall_score(y_val, y_pred, zero_division=0)),
+            'f1': float(f1_score(y_val, y_pred, zero_division=0)),
+        }
+        if n_classes >= 2:
+            try:
+                metrics['auc'] = float(roc_auc_score(y_val, y_pred))
+            except:
+                metrics['auc'] = 0.0
+        else:
+            metrics['auc'] = 0.0
+
+        self.cls_model = model
+        self.cls_metrics = metrics
+        self.log(f"Stage1 [{algorithm}] F1={metrics['f1']:.4f} AUC={metrics['auc']:.4f}")
+        return metrics, y_pred
+
+    # ── Stage 2: Regression ──────────────────────────────────────────────────
+
+    def _make_regressor(self, algorithm):
+        if algorithm == 'Random Forest':
+            self.reg_needs_scale = False
+            return RandomForestRegressor(
+                n_estimators=150, max_depth=12, random_state=42, n_jobs=-1
+            )
+        elif algorithm == 'Gradient Boosting':
+            self.reg_needs_scale = False
+            return GradientBoostingRegressor(
+                n_estimators=100, max_depth=5, learning_rate=0.1, random_state=42
+            )
+        elif algorithm == 'Linear Regression':
+            self.reg_needs_scale = True
+            return LinearRegression()
+        elif algorithm == 'Ridge Regression':
+            self.reg_needs_scale = True
+            return Ridge(alpha=1.0, random_state=42)
+        else:
+            self.reg_needs_scale = False
+            return RandomForestRegressor(n_estimators=100, random_state=42)
+
+    def train_stage2(self, X_train_promo, y_train_promo, X_val_promo, y_val_promo,
+                     algorithm='Random Forest'):
+        """Train quantity regressor on promotional records only."""
+        self.reg_algorithm = algorithm
+
+        if len(X_train_promo) == 0:
+            self.log("Stage2: no promotional training data found")
+            return {}, np.array([])
+
+        model = self._make_regressor(algorithm)
+
+        if self.reg_needs_scale:
+            X_tr = self.reg_scaler.fit_transform(X_train_promo)
+            X_v = self.reg_scaler.transform(X_val_promo) if len(X_val_promo) > 0 else X_val_promo
+        else:
+            X_tr, X_v = X_train_promo, X_val_promo
+
+        model.fit(X_tr, y_train_promo)
+
+        metrics = {}
+        y_pred = np.array([])
+        if len(X_val_promo) > 0:
+            y_pred = np.maximum(model.predict(X_v), 0)
+            metrics = {
+                'mae': float(mean_absolute_error(y_val_promo, y_pred)),
+                'rmse': float(np.sqrt(mean_squared_error(y_val_promo, y_pred))),
+                'r2': float(r2_score(y_val_promo, y_pred)),
+                'mape': float(np.mean(np.abs(
+                    (y_val_promo - y_pred) / np.maximum(y_val_promo, 1)
+                )) * 100),
+                'train_mae': float(mean_absolute_error(
+                    y_train_promo, np.maximum(model.predict(X_tr), 0)
+                )),
+                'train_r2': float(r2_score(
+                    y_train_promo, np.maximum(model.predict(X_tr), 0)
+                )),
+            }
+
+        self.reg_model = model
+        self.reg_metrics = metrics
+        self.log(f"Stage2 [{algorithm}] MAE={metrics.get('mae', 0):.4f} R2={metrics.get('r2', 0):.4f}")
+        return metrics, y_pred
+
+    # ── Full compare (train multiple models, return results DF) ─────────────
+
+    def compare_classifiers(self, X_train, y_train, X_val, y_val):
+        """Train all classifiers and return comparison DataFrame."""
+        algorithms = ['Random Forest', 'Gradient Boosting', 'Logistic Regression']
+        results = []
+        models = {}
+        for algo in algorithms:
+            try:
+                m, _ = self.train_stage1(X_train, y_train, X_val, y_val, algo)
+                m['Model'] = algo
+                results.append(m)
+                models[algo] = self.cls_model
+            except Exception as e:
+                self.log(f"Classifier {algo} failed: {e}")
+                results.append({'Model': algo, 'f1': 0, 'accuracy': 0, 'precision': 0, 'recall': 0, 'auc': 0})
+
+        df = pd.DataFrame(results).round(4)
+        df = df.sort_values('f1', ascending=False).reset_index(drop=True)
+        # Restore best model
+        best = df.iloc[0]['Model']
+        if best in models:
+            self.cls_model = models[best]
+            self.cls_algorithm = best
+        return df
+
+    def compare_regressors(self, X_train_p, y_train_p, X_val_p, y_val_p):
+        """Train all regressors on promotional subset and return comparison DataFrame."""
+        algorithms = ['Random Forest', 'Gradient Boosting', 'Linear Regression', 'Ridge Regression']
+        results = []
+        models = {}
+        for algo in algorithms:
+            try:
+                m, _ = self.train_stage2(X_train_p, y_train_p, X_val_p, y_val_p, algo)
+                m['Model'] = algo
+                results.append(m)
+                models[algo] = self.reg_model
+            except Exception as e:
+                self.log(f"Regressor {algo} failed: {e}")
+                results.append({'Model': algo, 'r2': 0, 'mae': 0, 'rmse': 0, 'mape': 0})
+
+        df = pd.DataFrame(results).round(4)
+        df = df.sort_values('r2', ascending=False).reset_index(drop=True)
+        best = df.iloc[0]['Model']
+        if best in models:
+            self.reg_model = models[best]
+            self.reg_algorithm = best
+        return df
+
+    # ── Generate forecasts ───────────────────────────────────────────────────
+
+    def forecast_future(self, sku_df_featured, horizon_days=30):
+        """
+        Generate future forecasts using the trained two-stage pipeline.
+        Returns aggregate DataFrame: Date, Predicted_Units, Predicted_Sales.
+        """
+        if self.cls_model is None or self.reg_model is None:
+            raise ValueError("Models not trained yet.")
+
+        last_date = sku_df_featured['date'].max()
+        future_dates = pd.date_range(
+            start=last_date + timedelta(days=1), periods=horizon_days, freq='D'
+        )
+
+        # Get unique SKUs (limit to top 200 by historical sales for performance)
+        if 'sku_id' in sku_df_featured.columns:
+            if 'historical_sales' in sku_df_featured.columns:
+                top_skus = (
+                    sku_df_featured.groupby('sku_id')['historical_sales']
+                    .first().nlargest(200).index.tolist()
+                )
+            else:
+                top_skus = sku_df_featured['sku_id'].unique()[:200].tolist()
+        else:
+            top_skus = ['ALL']
+
+        # Build future rows using last-known features per SKU
+        last_row_per_sku = (
+            sku_df_featured[sku_df_featured['sku_id'].isin(top_skus)]
+            .sort_values('date')
+            .groupby('sku_id')
+            .last()
+            .reset_index()
+        )
+
+        future_rows = []
+        for future_date in future_dates:
+            for _, sku_row in last_row_per_sku.iterrows():
+                row = sku_row.to_dict()
+                row['date'] = future_date
+                row['year'] = future_date.year
+                row['month'] = future_date.month
+                row['day'] = future_date.day
+                row['day_of_week'] = future_date.dayofweek
+                row['is_weekend'] = int(future_date.dayofweek >= 5)
+                row['quarter'] = future_date.quarter
+                row['season'] = future_date.month % 12 // 3 + 1
+                # Promotional check
+                row['is_promotional'] = self._is_promo_date(future_date)
+                row['event_name'] = self._get_event_name(future_date)
+                # Zero lags (unknown future)
+                row['sales_lag_7'] = 0
+                row['sales_lag_30'] = 0
+                row['rolling_7'] = sku_row.get('rolling_7', sku_row.get('units_sold', 0))
+                row['units_sold'] = 0
+                future_rows.append(row)
+
+        if not future_rows:
+            return pd.DataFrame({'Date': future_dates, 'Predicted_Sales': [0] * len(future_dates)})
+
+        future_df = pd.DataFrame(future_rows)
+
+        # Encode features
+        future_enc = self._encode_features(future_df, self.cat_cols_used, fit=False)
+        for col in self.num_cols_used:
+            if col in future_enc.columns:
+                future_enc[col] = pd.to_numeric(future_enc[col], errors='coerce').fillna(0)
+
+        available_features = [f for f in self.feature_cols if f in future_enc.columns]
+        missing_features = [f for f in self.feature_cols if f not in future_enc.columns]
+        for f in missing_features:
+            future_enc[f] = 0
+
+        X_future = future_enc[self.feature_cols].values.astype(float)
+
+        # Stage 1: Predict promotional flag
+        if self.cls_needs_scale:
+            X_cls = self.cls_scaler.transform(X_future)
+        else:
+            X_cls = X_future
+        promo_pred = self.cls_model.predict(X_cls)
+
+        # Stage 2: Predict quantity for promotional records
+        predicted_units = np.zeros(len(X_future))
+        promo_mask = promo_pred == 1
+
+        if promo_mask.sum() > 0:
+            X_promo = X_future[promo_mask]
+            if self.reg_needs_scale:
+                X_promo = self.reg_scaler.transform(X_promo)
+            qty_pred = np.maximum(self.reg_model.predict(X_promo), 0)
+            predicted_units[promo_mask] = qty_pred
+
+        # For non-promotional, use a small baseline (rolling mean)
+        if (~promo_mask).sum() > 0:
+            baseline = future_enc['rolling_7'].values[~promo_mask] * 0.5
+            predicted_units[~promo_mask] = np.maximum(baseline, 0)
+
+        future_df['predicted_units'] = predicted_units
+        future_df['is_promo_pred'] = promo_pred.astype(int)
+
+        # Aggregate by date
+        agg = future_df.groupby('date').agg(
+            Predicted_Units=('predicted_units', 'sum'),
+            Promo_SKUs=('is_promo_pred', 'sum'),
+        ).reset_index().rename(columns={'date': 'Date'})
+
+        # Estimate dollar sales using avg price
+        if 'price_per_unit' in sku_df_featured.columns:
+            avg_price = pd.to_numeric(sku_df_featured['price_per_unit'], errors='coerce').mean()
+        elif 'Price per Unit' in sku_df_featured.columns:
+            avg_price = pd.to_numeric(sku_df_featured['Price per Unit'], errors='coerce').mean()
+        else:
+            avg_price = 50.0
+        avg_price = float(avg_price) if pd.notna(avg_price) and avg_price > 0 else 50.0
+        agg['Predicted_Sales'] = agg['Predicted_Units'] * float(avg_price if avg_price > 0 else 50)
+
+        return agg
+
+    def _is_promo_date(self, dt):
+        month, day = dt.month, dt.day
+        year = dt.year
+        promo_periods = [
+            (1, 1, 1, 5), (3, 15, 3, 21), (8, 1, 8, 15),
+            (11, 25, 11, 28), (12, 20, 12, 26)
+        ]
+        for sm, sd, em, ed in promo_periods:
+            start = datetime(year, sm, sd)
+            end = datetime(year, em, ed)
+            if start <= dt <= end:
+                return 1
+        return 0
+
+    def _get_event_name(self, dt):
+        events = {
+            (1, 1, 1, 5): "New Year",
+            (3, 15, 3, 21): "Spring Sale",
+            (8, 1, 8, 15): "Back to School",
+            (11, 25, 11, 28): "Black Friday",
+            (12, 20, 12, 26): "Holiday Sale",
+        }
+        year = dt.year
+        for (sm, sd, em, ed), name in events.items():
+            if datetime(year, sm, sd) <= dt <= datetime(year, em, ed):
+                return f"{name} {year}"
+        return "Regular"
+
+    def get_feature_importance(self, top_n=15, stage='cls'):
+        """Feature importance for either stage."""
+        model = self.cls_model if stage == 'cls' else self.reg_model
+        if model is None:
+            return None
+        if hasattr(model, 'feature_importances_'):
+            return pd.DataFrame({
+                'Feature': self.feature_cols,
+                'Importance': model.feature_importances_
+            }).sort_values('Importance', ascending=False).head(top_n)
+        elif hasattr(model, 'coef_'):
+            coefs = np.abs(model.coef_[0]) if model.coef_.ndim > 1 else np.abs(model.coef_)
+            return pd.DataFrame({
+                'Feature': self.feature_cols,
+                'Importance': coefs
+            }).sort_values('Importance', ascending=False).head(top_n)
+        return None
+
+    def get_combined_metrics(self):
+        """Return merged metrics compatible with model_registry format."""
+        return {
+            'test_r2': self.reg_metrics.get('r2', 0),
+            'test_mae': self.reg_metrics.get('mae', 0),
+            'test_rmse': self.reg_metrics.get('rmse', 0),
+            'train_r2': self.reg_metrics.get('train_r2', 0),
+            'train_mae': self.reg_metrics.get('train_mae', 0),
+            'train_rmse': 0,
+            'cv_mean': 0,
+            'cv_std': 0,
+            'cls_f1': self.cls_metrics.get('f1', 0),
+            'cls_precision': self.cls_metrics.get('precision', 0),
+            'cls_recall': self.cls_metrics.get('recall', 0),
+            'cls_accuracy': self.cls_metrics.get('accuracy', 0),
+            'cls_auc': self.cls_metrics.get('auc', 0),
+            'reg_mape': self.reg_metrics.get('mape', 0),
+        }

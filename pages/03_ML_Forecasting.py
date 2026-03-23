@@ -3,472 +3,664 @@ import pandas as pd
 import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
-from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
-from sklearn.linear_model import LinearRegression
-from sklearn.model_selection import train_test_split, cross_val_score
-from sklearn.preprocessing import StandardScaler, LabelEncoder
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from utils.ml_models import MLForecaster
+from sklearn.preprocessing import LabelEncoder
+from utils.ml_models import PromoForecaster
+from utils.data_processor import DataProcessor
 from utils import model_registry
-from datetime import datetime, timedelta
+from utils.auth import require_login, require_role, audit
+from datetime import datetime
 import warnings
 warnings.filterwarnings('ignore')
 
-st.set_page_config(
-    page_title="ML Forecasting - WMS",
-    page_icon="🤖",
-    layout="wide"
-)
-
-from utils.auth import require_login, require_role, audit
+st.set_page_config(page_title="ML Forecasting - WMS", page_icon="🤖", layout="wide")
 if not require_login(): st.stop()
 if not require_role(["analyst", "admin"]): st.stop()
-
-st.title("🤖 Machine Learning Forecasting")
-st.markdown("Huấn luyện và đánh giá mô hình ML để dự báo nhu cầu và tối ưu tồn kho.")
 
 from utils.onboarding import require, show_progress_bar
 show_progress_bar()
 if not require(["data"]):
     st.stop()
 
-# ── Load saved model (optional) ──────────────────────────────────────────────
+st.title("🤖 ML Forecasting — Two-Stage Promotional Pipeline")
+st.markdown(
+    "Pipeline 2-stage theo NB2: **Stage 1** phân loại promotional, "
+    "**Stage 2** dự báo số lượng SKU trong kỳ khuyến mãi."
+)
+
+# ── Auto-load active model ─────────────────────────────────────────────────
 active_version = model_registry.get_active_version()
-if active_version and "ml_model" not in st.session_state:
+if active_version and "promo_forecaster" not in st.session_state:
     try:
         payload = model_registry.load_model(active_version)
-        st.session_state.ml_model = payload["model"]
-        st.session_state.scaler = payload["scaler"]
-        st.session_state.feature_names = payload["feature_names"]
-        st.session_state.active_model_version = active_version
-        st.session_state.model_metrics = payload["metadata"].get("metrics", {})
-        st.info(f"ℹ️ Auto-loaded active model **{active_version}** from registry.")
+        if "promo_forecaster" in payload:
+            st.session_state.promo_forecaster = payload["promo_forecaster"]
+            st.session_state.ml_model = payload["promo_forecaster"].reg_model
+            st.session_state.scaler = payload["promo_forecaster"].reg_scaler
+            st.session_state.feature_names = payload["promo_forecaster"].feature_cols
+            st.session_state.active_model_version = active_version
+            st.session_state.model_metrics = payload["metadata"].get("metrics", {})
+            st.info(f"ℹ️ Đã tải model **{active_version}** từ registry.")
     except Exception:
         pass
 
-# ── Model Configuration ───────────────────────────────────────────────────────
-st.header("⚙️ Model Configuration")
+dp = DataProcessor()
 
-col1, col2, col3 = st.columns(3)
-
-with col1:
-    model_type = st.selectbox(
-        "Select ML Algorithm",
-        ["Random Forest", "Gradient Boosting", "Linear Regression"],
-        help="Choose the machine learning algorithm for forecasting"
-    )
-
-with col2:
-    test_size = st.slider(
-        "Test Set Size (%)",
-        min_value=10,
-        max_value=40,
-        value=20,
-        help="Percentage of data to use for testing"
-    ) / 100
-
-with col3:
-    forecast_days = st.number_input(
-        "Forecast Period (days)",
-        min_value=7,
-        max_value=365,
-        value=30,
-        help="Number of days to forecast into the future"
-    )
-
-training_notes = st.text_input(
-    "Training Notes (optional)",
-    placeholder="e.g. 'Added Q4 data', 'Tuned hyperparameters'",
-    help="Short note to identify this training run in the model registry"
-)
-
-# ── Feature Engineering ───────────────────────────────────────────────────────
+# =============================================================================
+# STEP 0: DATA EXPLOSION STATUS
+# =============================================================================
 st.markdown("---")
-st.header("🔧 Feature Engineering")
+st.header("📦 Bước 0: Dữ liệu SKU-Level (NB1)")
 
-with st.expander("📊 View Feature Engineering Process", expanded=False):
-    try:
-        sales_data = st.session_state.sales_data.copy()
+has_product = "product_metadata" in st.session_state and st.session_state.product_metadata is not None
+has_sku_data = "sku_level_data" in st.session_state and st.session_state.sku_level_data is not None
 
-        st.write("**Step 1: Data Preprocessing**")
-        initial_shape = sales_data.shape
-        sales_data = sales_data.dropna()
-        final_shape = sales_data.shape
-        st.write(f"- Removed {initial_shape[0] - final_shape[0]} rows with missing values")
-        st.write(f"- Final dataset: {final_shape[0]} rows, {final_shape[1]} columns")
+col_s0a, col_s0b = st.columns(2)
+with col_s0a:
+    if has_sku_data:
+        sdf = st.session_state.sku_level_data
+        st.success(f"✅ SKU-level data sẵn sàng: **{len(sdf):,}** records, "
+                   f"**{sdf['sku_id'].nunique():,}** SKUs")
+        if 'is_promotional' in sdf.columns:
+            promo_rate = sdf['is_promotional'].mean()
+            st.write(f"- Tỷ lệ Promotional: **{promo_rate:.1%}**")
+        if 'category_group' in sdf.columns:
+            st.write(f"- Danh mục: {list(sdf['category_group'].unique())}")
+    else:
+        st.info("ℹ️ Chưa có dữ liệu SKU-level. "
+                "Nếu có Product Metadata, nhấn nút bên dưới để explode.")
 
-        st.write("**Step 2: Feature Creation**")
-        features_created = []
+with col_s0b:
+    if has_product and not has_sku_data:
+        if st.button("💥 Explode Category → SKU Level", type="primary"):
+            with st.spinner("Đang map category → SKU và explode..."):
+                sales = st.session_state.sales_data.copy()
+                meta = st.session_state.product_metadata.copy()
+                exploded, group_mapping, logs = dp.explode_to_sku_level(sales, meta)
+                for msg in logs:
+                    st.write(msg)
+                if exploded is not None and len(exploded) > 0:
+                    featured = dp.engineer_sku_features(exploded, meta, group_mapping)
+                    st.session_state.sku_level_data = featured
+                    st.session_state.group_mapping = group_mapping
+                    st.success(f"✅ Hoàn tất! {len(featured):,} records")
+                    st.rerun()
+                else:
+                    st.error("❌ Explosion thất bại. Kiểm tra lại dữ liệu.")
+    elif has_sku_data:
+        if st.button("🔄 Explode lại (reset)"):
+            del st.session_state.sku_level_data
+            st.rerun()
 
-        if 'Invoice Date' in sales_data.columns:
-            if not pd.api.types.is_datetime64_any_dtype(sales_data['Invoice Date']):
-                sales_data['Invoice Date'] = pd.to_datetime(sales_data['Invoice Date'], errors='coerce')
-            sales_data['Year'] = sales_data['Invoice Date'].dt.year
-            sales_data['Month'] = sales_data['Invoice Date'].dt.month
-            sales_data['Day'] = sales_data['Invoice Date'].dt.day
-            sales_data['DayOfWeek'] = sales_data['Invoice Date'].dt.dayofweek
-            sales_data['Quarter'] = sales_data['Invoice Date'].dt.quarter
-            features_created.extend(['Year', 'Month', 'Day', 'DayOfWeek', 'Quarter'])
+if not has_sku_data:
+    st.info("💡 Nếu không có Product Metadata, hệ thống vẫn train được "
+            "dựa trên sales_data gốc (không có SKU-level explosion).")
 
-        categorical_cols = sales_data.select_dtypes(include=['object']).columns
-        label_encoders = {}
-        for col in categorical_cols:
-            if col != 'Invoice Date':
-                le = LabelEncoder()
+# =============================================================================
+# STEP 1: FEATURE ENGINEERING PREVIEW
+# =============================================================================
+st.markdown("---")
+st.header("🔧 Bước 1: Feature Engineering")
+
+def prepare_training_data_from_sales(sales_df):
+    """Fallback khi không có SKU-level data — dùng sales_data gốc."""
+    df = sales_df.copy()
+    df.columns = df.columns.str.strip()
+    date_col = next((c for c in ['Invoice Date', 'date', 'Date'] if c in df.columns), None)
+    if date_col:
+        df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+        df['date'] = df[date_col]
+        df['year'] = df['date'].dt.year
+        df['month'] = df['date'].dt.month
+        df['day'] = df['date'].dt.day
+        df['day_of_week'] = df['date'].dt.dayofweek
+        df['is_weekend'] = (df['day_of_week'] >= 5).astype(int)
+        df['quarter'] = df['date'].dt.quarter
+        df['season'] = df['date'].dt.month % 12 // 3 + 1
+
+    qty_col = next((c for c in ['Units Sold', 'units_sold'] if c in df.columns), None)
+    if qty_col and qty_col != 'units_sold':
+        df['units_sold'] = pd.to_numeric(
+            df[qty_col].astype(str).str.replace(',', ''), errors='coerce').fillna(0)
+    elif qty_col is None:
+        target = next((c for c in ['Total Sales', 'total_sales'] if c in df.columns), None)
+        if target:
+            df['units_sold'] = pd.to_numeric(
+                df[target].astype(str).str.replace('$', '').str.replace(',', ''),
+                errors='coerce').fillna(0)
+
+    for c in ['Region', 'State', 'City', 'Retailer', 'Sales Method', 'Product']:
+        if c in df.columns:
+            df[c.lower().replace(' ', '_')] = df[c].fillna('Unknown').astype(str)
+
+    df['sku_id'] = df.get('product', df.get('Product', pd.Series(['SKU'] * len(df))))
+    df['historical_sales'] = df['units_sold']
+    df['sales_lag_7'] = 0
+    df['sales_lag_30'] = 0
+    df['rolling_7'] = 0
+    df['discount_rate'] = 0
+    df['reviews_count'] = 0
+    df['average_rating'] = 0
+    df['category_group'] = df.get('product', df.get('Product', pd.Series(['Unknown'] * len(df))))
+
+    # Promotional flags
+    df['is_promotional'] = 0
+    df['event_name'] = 'Regular'
+    if 'date' in df.columns:
+        for year in range(int(df['date'].dt.year.min()), int(df['date'].dt.year.max()) + 1):
+            promo_periods = [
+                (f'{year}-01-01', f'{year}-01-05', f'New Year {year}'),
+                (f'{year}-03-15', f'{year}-03-21', f'Spring Sale {year}'),
+                (f'{year}-08-01', f'{year}-08-15', f'Back to School {year}'),
+                (f'{year}-11-25', f'{year}-11-28', f'Black Friday {year}'),
+                (f'{year}-12-20', f'{year}-12-26', f'Holiday Sale {year}'),
+            ]
+            for start, end, name in promo_periods:
                 try:
-                    sales_data[f'{col}_encoded'] = le.fit_transform(sales_data[col].astype(str))
-                    label_encoders[col] = le
-                    features_created.append(f'{col}_encoded')
-                except Exception:
-                    pass
+                    mask = (df['date'] >= pd.Timestamp(start)) & (df['date'] <= pd.Timestamp(end))
+                    df.loc[mask, 'is_promotional'] = 1
+                    df.loc[mask, 'event_name'] = name
+                except:
+                    continue
+    return df
 
-        st.write(f"- Created {len(features_created)} engineered features")
-        st.write(f"- Features: {', '.join(features_created[:10])}{'...' if len(features_created) > 10 else ''}")
+# Use SKU-level data if available, else fallback
+if has_sku_data:
+    train_data = st.session_state.sku_level_data.copy()
+    data_source = "SKU-level (NB1 explosion)"
+else:
+    train_data = prepare_training_data_from_sales(st.session_state.sales_data)
+    data_source = "Sales data gốc (không có explosion)"
 
-        st.session_state.processed_ml_data = sales_data
-        st.session_state.label_encoders = label_encoders
+st.caption(f"📌 Nguồn dữ liệu: **{data_source}**")
 
-    except Exception as e:
-        st.error(f"Error in feature engineering: {str(e)}")
-
-# ── Model Training ────────────────────────────────────────────────────────────
-st.markdown("---")
-st.header("🎯 Model Training")
-
-if st.button("🚀 Train & Save ML Model", type="primary"):
-    with st.spinner("Training machine learning model..."):
-        try:
-            if 'processed_ml_data' not in st.session_state:
-                # run feature engineering inline
-                sales_data = st.session_state.sales_data.copy().dropna()
-                if 'Invoice Date' in sales_data.columns:
-                    sales_data['Invoice Date'] = pd.to_datetime(sales_data['Invoice Date'], errors='coerce')
-                    sales_data['Year'] = sales_data['Invoice Date'].dt.year
-                    sales_data['Month'] = sales_data['Invoice Date'].dt.month
-                    sales_data['Day'] = sales_data['Invoice Date'].dt.day
-                    sales_data['DayOfWeek'] = sales_data['Invoice Date'].dt.dayofweek
-                    sales_data['Quarter'] = sales_data['Invoice Date'].dt.quarter
-                for col in sales_data.select_dtypes(include=['object']).columns:
-                    if col != 'Invoice Date':
-                        le = LabelEncoder()
-                        try:
-                            sales_data[f'{col}_encoded'] = le.fit_transform(sales_data[col].astype(str))
-                        except Exception:
-                            pass
-                st.session_state.processed_ml_data = sales_data
-
-            ml_data = st.session_state.processed_ml_data.copy()
-            numeric_cols = ml_data.select_dtypes(include=[np.number]).columns.tolist()
-
-            if 'Total Sales' not in numeric_cols:
-                st.error("Target variable 'Total Sales' not found")
-                st.stop()
-
-            target = 'Total Sales'
-            features = [col for col in numeric_cols if col != target]
-            X = ml_data[features].fillna(0)
-            y = ml_data[target].fillna(0)
-
-            X_train, X_test, y_train, y_test = train_test_split(
-                X, y, test_size=test_size, random_state=42
-            )
-            scaler = StandardScaler()
-            X_train_scaled = scaler.fit_transform(X_train)
-            X_test_scaled = scaler.transform(X_test)
-
-            if model_type == "Random Forest":
-                model = RandomForestRegressor(n_estimators=100, random_state=42)
-            elif model_type == "Gradient Boosting":
-                model = GradientBoostingRegressor(n_estimators=100, random_state=42)
-            else:
-                model = LinearRegression()
-
-            model.fit(X_train_scaled, y_train)
-            y_pred_train = model.predict(X_train_scaled)
-            y_pred_test = model.predict(X_test_scaled)
-
-            train_mae = mean_absolute_error(y_train, y_pred_train)
-            test_mae = mean_absolute_error(y_test, y_pred_test)
-            train_rmse = float(np.sqrt(mean_squared_error(y_train, y_pred_train)))
-            test_rmse = float(np.sqrt(mean_squared_error(y_test, y_pred_test)))
-            train_r2 = float(r2_score(y_train, y_pred_train))
-            test_r2 = float(r2_score(y_test, y_pred_test))
-            cv_scores = cross_val_score(model, X_train_scaled, y_train, cv=5, scoring='r2')
-
-            metrics = {
-                'train_mae': float(train_mae),
-                'test_mae': float(test_mae),
-                'train_rmse': train_rmse,
-                'test_rmse': test_rmse,
-                'train_r2': train_r2,
-                'test_r2': test_r2,
-                'cv_mean': float(cv_scores.mean()),
-                'cv_std': float(cv_scores.std()),
-            }
-
-            # Build data_info for registry
-            date_range = "—"
-            if 'Invoice Date' in ml_data.columns:
-                d_min = ml_data['Invoice Date'].min()
-                d_max = ml_data['Invoice Date'].max()
-                date_range = f"{d_min.date()} → {d_max.date()}"
-
-            data_info = {
-                "n_rows": int(len(ml_data)),
-                "n_features": int(len(features)),
-                "date_range": date_range,
-            }
-
-            # ── Save to registry ──
-            version = model_registry.save_model(
-                model=model,
-                scaler=scaler,
-                feature_names=features,
-                target_name=target,
-                metrics=metrics,
-                model_type=model_type,
-                data_info=data_info,
-                notes=training_notes,
-            )
-
-            # Store in session state
-            st.session_state.ml_model = model
-            st.session_state.scaler = scaler
-            st.session_state.feature_names = features
-            st.session_state.model_metrics = metrics
-            st.session_state.active_model_version = version
-            st.session_state.predictions = {
-                'y_test': y_test,
-                'y_pred_test': y_pred_test,
-                'y_train': y_train,
-                'y_pred_train': y_pred_train
-            }
-
-            st.success(f"✅ Model trained and saved as **{version}**!")
-
-        except Exception as e:
-            st.error(f"Error training model: {str(e)}")
-
-# ── Model Performance ─────────────────────────────────────────────────────────
-if 'ml_model' in st.session_state and 'model_metrics' in st.session_state:
-    st.markdown("---")
-    st.header("📊 Model Performance")
-
-    active_ver = st.session_state.get("active_model_version", "")
-    if active_ver:
-        st.caption(f"Active model version: **{active_ver}**")
-
+with st.expander("📊 Xem phân phối dữ liệu", expanded=False):
     col1, col2, col3, col4 = st.columns(4)
-    metrics = st.session_state.model_metrics
-
     with col1:
-        st.metric("Test R² Score", f"{metrics['test_r2']:.3f}",
-                  delta=f"{metrics['test_r2'] - metrics['train_r2']:.3f}")
+        st.metric("Tổng records", f"{len(train_data):,}")
     with col2:
-        st.metric("Test MAE", f"${metrics['test_mae']:,.0f}",
-                  delta=f"${metrics['test_mae'] - metrics['train_mae']:,.0f}")
+        st.metric("Unique SKUs", f"{train_data['sku_id'].nunique():,}" if 'sku_id' in train_data.columns else "N/A")
     with col3:
-        st.metric("Test RMSE", f"${metrics['test_rmse']:,.0f}",
-                  delta=f"${metrics['test_rmse'] - metrics['train_rmse']:,.0f}")
+        promo_rate = train_data['is_promotional'].mean() if 'is_promotional' in train_data.columns else 0
+        st.metric("Promotional rate", f"{promo_rate:.1%}")
     with col4:
-        st.metric("CV Score (mean)", f"{metrics['cv_mean']:.3f}",
-                  delta=f"±{metrics['cv_std']:.3f}")
+        if 'date' in train_data.columns:
+            date_range = f"{train_data['date'].min().date()} → {train_data['date'].max().date()}"
+        else:
+            date_range = "N/A"
+        st.metric("Date range", date_range)
 
-    if 'predictions' in st.session_state:
-        col1, col2 = st.columns(2)
-        predictions = st.session_state.predictions
-
-        with col1:
-            fig = go.Figure()
-            fig.add_trace(go.Scatter(
-                x=predictions['y_test'], y=predictions['y_pred_test'],
-                mode='markers', name='Test Data',
-                marker=dict(color='blue', opacity=0.6)
-            ))
-            min_val = min(predictions['y_test'].min(), predictions['y_pred_test'].min())
-            max_val = max(predictions['y_test'].max(), predictions['y_pred_test'].max())
-            fig.add_trace(go.Scatter(
-                x=[min_val, max_val], y=[min_val, max_val],
-                mode='lines', name='Perfect Prediction',
-                line=dict(color='red', dash='dash')
-            ))
-            fig.update_layout(title="Actual vs Predicted Sales",
-                              xaxis_title="Actual Sales ($)",
-                              yaxis_title="Predicted Sales ($)", height=400)
-            st.plotly_chart(fig, use_container_width=True)
-
-        with col2:
-            residuals = predictions['y_test'] - predictions['y_pred_test']
-            fig = px.scatter(x=predictions['y_pred_test'], y=residuals,
-                             title="Residuals Plot",
-                             labels={'x': 'Predicted Sales ($)', 'y': 'Residuals ($)'})
-            fig.add_hline(y=0, line_dash="dash", line_color="red")
-            fig.update_layout(height=400)
-            st.plotly_chart(fig, use_container_width=True)
-
-    if hasattr(st.session_state.ml_model, 'feature_importances_'):
-        st.subheader("🎯 Feature Importance")
-        importances = st.session_state.ml_model.feature_importances_
-        importance_df = pd.DataFrame({
-            'Feature': st.session_state.feature_names,
-            'Importance': importances
-        }).sort_values('Importance', ascending=False).head(15)
-
-        fig = px.bar(importance_df, x='Importance', y='Feature', orientation='h',
-                     title="Top 15 Most Important Features")
-        fig.update_layout(height=500)
+    # Promotional distribution
+    if 'is_promotional' in train_data.columns and 'date' in train_data.columns:
+        daily_promo = train_data.groupby(['date', 'is_promotional']).size().reset_index(name='count')
+        promo_timeline = train_data.groupby('date')['is_promotional'].mean().reset_index()
+        fig = px.area(promo_timeline, x='date', y='is_promotional',
+                      title="Tỷ lệ Promotional theo thời gian",
+                      labels={'is_promotional': 'Tỷ lệ promotional', 'date': 'Ngày'})
+        fig.update_layout(height=300)
         st.plotly_chart(fig, use_container_width=True)
 
-# ── Generate Forecasts ────────────────────────────────────────────────────────
-if 'ml_model' in st.session_state:
+# =============================================================================
+# STEP 2: MODEL CONFIGURATION
+# =============================================================================
+st.markdown("---")
+st.header("⚙️ Bước 2: Cấu hình Pipeline")
+
+col_cfg1, col_cfg2, col_cfg3 = st.columns(3)
+with col_cfg1:
+    st.subheader("Stage 1 — Classifier")
+    cls_algo = st.selectbox(
+        "Thuật toán phân loại",
+        ["Random Forest", "Gradient Boosting", "Logistic Regression"],
+        help="Phân loại SKU-day là promotional hay non-promotional"
+    )
+
+with col_cfg2:
+    st.subheader("Stage 2 — Regressor")
+    reg_algo = st.selectbox(
+        "Thuật toán dự báo số lượng",
+        ["Random Forest", "Gradient Boosting", "Linear Regression", "Ridge Regression"],
+        help="Dự báo units_sold cho những ngày promotional"
+    )
+
+with col_cfg3:
+    st.subheader("Temporal Split")
+    train_ratio = st.slider("Train set (%)", 50, 80, 70) / 100
+    val_ratio = st.slider("Validation set (%)", 10, 30, 15) / 100
+    forecast_days = st.number_input("Forecast horizon (ngày)", 7, 365, 30)
+
+training_notes = st.text_input(
+    "Ghi chú training",
+    placeholder="VD: Thêm lag features, thử RF cho Stage 2, ..."
+)
+
+mode_options = ["Nhanh (1 thuật toán mỗi stage)", "Đầy đủ (so sánh tất cả model)"]
+train_mode = st.radio("Chế độ training", mode_options, horizontal=True)
+compare_all = (train_mode == mode_options[1])
+
+# =============================================================================
+# STEP 3: TRAINING
+# =============================================================================
+st.markdown("---")
+st.header("🚀 Bước 3: Train Model")
+
+if st.button("▶️ Bắt đầu Train Pipeline", type="primary"):
+    with st.spinner("Đang train two-stage pipeline..."):
+        try:
+            df_train = train_data.copy()
+            if 'date' not in df_train.columns:
+                st.error("❌ Cần cột 'date' để thực hiện temporal split.")
+                st.stop()
+            df_train = df_train.dropna(subset=['date', 'units_sold'])
+            df_train = df_train[df_train['units_sold'] >= 0]
+
+            forecaster = PromoForecaster()
+
+            # ── Build feature matrix ──
+            progress_bar = st.progress(0, "Đang chuẩn bị feature matrix...")
+            X, y_cls, y_reg = forecaster.build_feature_matrix(df_train, fit_encoders=True)
+
+            if y_cls is None or len(np.unique(y_cls)) < 2:
+                st.warning("⚠️ Chỉ có 1 class trong is_promotional. Kiểm tra lại dữ liệu promotional.")
+                if y_cls is not None:
+                    st.write(f"Phân phối: {np.bincount(y_cls)}")
+
+            progress_bar.progress(20, "Đang temporal split...")
+
+            # ── Temporal split ──
+            train_df, val_df, test_df = forecaster.temporal_split(df_train, train_ratio, val_ratio)
+
+            st.write(f"**Temporal Split:**")
+            col_sp1, col_sp2, col_sp3 = st.columns(3)
+            with col_sp1:
+                promo_tr = train_df['is_promotional'].mean() if 'is_promotional' in train_df.columns else 0
+                st.metric(f"Train: {len(train_df):,} records", f"Promo: {promo_tr:.1%}")
+            with col_sp2:
+                promo_v = val_df['is_promotional'].mean() if 'is_promotional' in val_df.columns else 0
+                st.metric(f"Validation: {len(val_df):,} records", f"Promo: {promo_v:.1%}")
+            with col_sp3:
+                promo_t = test_df['is_promotional'].mean() if 'is_promotional' in test_df.columns else 0
+                st.metric(f"Test: {len(test_df):,} records", f"Promo: {promo_t:.1%}")
+
+            # ── Prepare split matrices ──
+            X_tr, y_cls_tr, y_reg_tr = forecaster.build_feature_matrix(train_df, fit_encoders=True)
+            X_v, y_cls_v, y_reg_v = forecaster.build_feature_matrix(val_df, fit_encoders=False)
+            X_te, y_cls_te, y_reg_te = forecaster.build_feature_matrix(test_df, fit_encoders=False)
+
+            progress_bar.progress(35, "Stage 1: Training classifier...")
+
+            # ── Stage 1: Classification ──
+            if compare_all:
+                st.subheader("Stage 1 — So sánh Classifiers")
+                cls_compare_df = forecaster.compare_classifiers(X_tr, y_cls_tr, X_v, y_cls_v)
+                st.dataframe(cls_compare_df, use_container_width=True)
+                best_cls_algo = cls_compare_df.iloc[0]['Model']
+                st.success(f"✅ Best classifier: **{best_cls_algo}** (F1={cls_compare_df.iloc[0]['f1']:.4f})")
+            else:
+                cls_metrics, _ = forecaster.train_stage1(X_tr, y_cls_tr, X_v, y_cls_v, cls_algo)
+
+            cls_metrics = forecaster.cls_metrics
+
+            progress_bar.progress(60, "Stage 2: Training regressor...")
+
+            # ── Stage 2: Regression (on promotional subset only) ──
+            promo_mask_tr = y_cls_tr == 1
+            promo_mask_v = y_cls_v == 1
+
+            X_tr_promo = X_tr[promo_mask_tr]
+            y_reg_tr_promo = y_reg_tr[promo_mask_tr]
+            X_v_promo = X_v[promo_mask_v]
+            y_reg_v_promo = y_reg_v[promo_mask_v]
+
+            st.write(f"Promotional training records: **{promo_mask_tr.sum():,}** / {len(X_tr):,}")
+
+            if promo_mask_tr.sum() == 0:
+                st.warning("⚠️ Không có promotional records trong training set — Stage 2 sẽ train trên toàn bộ data.")
+                X_tr_promo = X_tr
+                y_reg_tr_promo = y_reg_tr
+                X_v_promo = X_v
+                y_reg_v_promo = y_reg_v
+
+            if compare_all:
+                st.subheader("Stage 2 — So sánh Regressors")
+                reg_compare_df = forecaster.compare_regressors(
+                    X_tr_promo, y_reg_tr_promo, X_v_promo, y_reg_v_promo
+                )
+                st.dataframe(reg_compare_df, use_container_width=True)
+                best_reg_algo = reg_compare_df.iloc[0]['Model']
+                st.success(f"✅ Best regressor: **{best_reg_algo}** (R²={reg_compare_df.iloc[0]['r2']:.4f})")
+            else:
+                forecaster.train_stage2(X_tr_promo, y_reg_tr_promo, X_v_promo, y_reg_v_promo, reg_algo)
+
+            reg_metrics = forecaster.reg_metrics
+
+            progress_bar.progress(80, "Đánh giá trên test set...")
+
+            # ── Test set evaluation ──
+            test_cls_pred = forecaster.cls_model.predict(
+                forecaster.cls_scaler.transform(X_te) if forecaster.cls_needs_scale else X_te
+            )
+            from sklearn.metrics import f1_score, accuracy_score, precision_score, recall_score
+            test_cls_metrics = {
+                'accuracy': float(accuracy_score(y_cls_te, test_cls_pred)),
+                'f1': float(f1_score(y_cls_te, test_cls_pred, zero_division=0)),
+                'precision': float(precision_score(y_cls_te, test_cls_pred, zero_division=0)),
+                'recall': float(recall_score(y_cls_te, test_cls_pred, zero_division=0)),
+            }
+
+            promo_mask_te = y_cls_te == 1
+            test_reg_metrics = {}
+            if promo_mask_te.sum() > 0:
+                X_te_promo = X_te[promo_mask_te]
+                y_te_promo = y_reg_te[promo_mask_te]
+                from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+                X_te_reg = forecaster.reg_scaler.transform(X_te_promo) if forecaster.reg_needs_scale else X_te_promo
+                y_te_pred = np.maximum(forecaster.reg_model.predict(X_te_reg), 0)
+                test_reg_metrics = {
+                    'mae': float(mean_absolute_error(y_te_promo, y_te_pred)),
+                    'rmse': float(np.sqrt(mean_squared_error(y_te_promo, y_te_pred))),
+                    'r2': float(r2_score(y_te_promo, y_te_pred)),
+                }
+
+            # Combine metrics
+            combined_metrics = forecaster.get_combined_metrics()
+            combined_metrics.update({
+                'test_cls_f1': test_cls_metrics.get('f1', 0),
+                'test_cls_accuracy': test_cls_metrics.get('accuracy', 0),
+                'test_reg_r2': test_reg_metrics.get('r2', 0),
+                'test_reg_mae': test_reg_metrics.get('mae', 0),
+            })
+
+            progress_bar.progress(90, "Lưu model vào registry...")
+
+            # ── Save to registry ──
+            data_info = {
+                "n_rows": int(len(df_train)),
+                "n_skus": int(df_train['sku_id'].nunique()) if 'sku_id' in df_train.columns else 0,
+                "n_features": int(len(forecaster.feature_cols)),
+                "date_range": date_range,
+                "data_source": data_source,
+                "approach": "Two-stage promotional forecasting",
+            }
+
+            version = model_registry.save_model(
+                model=forecaster.reg_model,
+                scaler=forecaster.reg_scaler,
+                feature_names=forecaster.feature_cols,
+                target_name='units_sold',
+                metrics=combined_metrics,
+                model_type=f"2-Stage: {forecaster.cls_algorithm} + {forecaster.reg_algorithm}",
+                data_info=data_info,
+                notes=training_notes,
+                extra={"promo_forecaster": forecaster},
+            )
+
+            # ── Session state ──
+            st.session_state.promo_forecaster = forecaster
+            st.session_state.ml_model = forecaster.reg_model
+            st.session_state.cls_model = forecaster.cls_model
+            st.session_state.scaler = forecaster.reg_scaler
+            st.session_state.feature_names = forecaster.feature_cols
+            st.session_state.model_metrics = combined_metrics
+            st.session_state.active_model_version = version
+            st.session_state.sku_level_data = df_train
+
+            # Stage predictions for vis
+            st.session_state.train_predictions = {
+                'y_cls_val': y_cls_v,
+                'y_cls_pred': forecaster.cls_model.predict(
+                    forecaster.cls_scaler.transform(X_v) if forecaster.cls_needs_scale else X_v
+                ),
+                'y_reg_val': y_reg_v_promo,
+                'y_reg_pred': np.maximum(
+                    forecaster.reg_model.predict(
+                        forecaster.reg_scaler.transform(X_v_promo) if forecaster.reg_needs_scale else X_v_promo
+                    ), 0
+                ) if len(X_v_promo) > 0 else np.array([]),
+                'test_cls': test_cls_metrics,
+                'test_reg': test_reg_metrics,
+            }
+
+            progress_bar.progress(100, "Hoàn tất!")
+            audit(st.session_state.wms_user['username'], 'train_model',
+                  f'Trained {version} — {forecaster.cls_algorithm} + {forecaster.reg_algorithm}')
+            st.success(f"✅ Pipeline trained & saved as **{version}**!")
+
+        except Exception as e:
+            st.error(f"❌ Lỗi training: {str(e)}")
+            import traceback
+            st.code(traceback.format_exc())
+
+# =============================================================================
+# STEP 4: MODEL PERFORMANCE
+# =============================================================================
+if "promo_forecaster" in st.session_state and "model_metrics" in st.session_state:
     st.markdown("---")
-    st.header("🔮 Generate Forecasts")
+    st.header("📊 Bước 4: Kết quả Đánh giá")
 
-    col1, col2 = st.columns(2)
+    metrics = st.session_state.model_metrics
+    ver = st.session_state.get("active_model_version", "")
+    if ver:
+        st.caption(f"Version: **{ver}** | "
+                   f"Classifier: {st.session_state.promo_forecaster.cls_algorithm} | "
+                   f"Regressor: {st.session_state.promo_forecaster.reg_algorithm}")
 
-    with col1:
-        if st.button("📈 Generate Demand Forecast", type="primary"):
-            with st.spinner("Generating forecasts..."):
+    st.subheader("🏷️ Stage 1 — Promotional Classification")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    with c1:
+        st.metric("F1 Score", f"{metrics.get('cls_f1', 0):.4f}",
+                  delta=f"Test: {metrics.get('test_cls_f1', 0):.4f}")
+    with c2:
+        st.metric("Accuracy", f"{metrics.get('cls_accuracy', 0):.4f}")
+    with c3:
+        st.metric("Precision", f"{metrics.get('cls_precision', 0):.4f}")
+    with c4:
+        st.metric("Recall", f"{metrics.get('cls_recall', 0):.4f}")
+    with c5:
+        st.metric("AUC", f"{metrics.get('cls_auc', 0):.4f}")
+
+    st.subheader("📦 Stage 2 — Quantity Regression (Promotional SKUs)")
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.metric("R² (Val)", f"{metrics.get('test_r2', 0):.4f}",
+                  delta=f"Test: {metrics.get('test_reg_r2', 0):.4f}")
+    with c2:
+        st.metric("MAE (Val)", f"{metrics.get('test_mae', 0):.2f} units",
+                  delta=f"Test: {metrics.get('test_reg_mae', 0):.2f}")
+    with c3:
+        st.metric("RMSE (Val)", f"{metrics.get('test_rmse', 0):.2f}")
+    with c4:
+        st.metric("MAPE", f"{metrics.get('reg_mape', 0):.2f}%")
+
+    if "train_predictions" in st.session_state:
+        preds = st.session_state.train_predictions
+        tab1, tab2, tab3 = st.tabs(
+            ["🏷️ Confusion Matrix", "📦 Actual vs Predicted", "🎯 Feature Importance"]
+        )
+
+        with tab1:
+            if len(preds['y_cls_val']) > 0:
+                from sklearn.metrics import confusion_matrix
+                cm = confusion_matrix(preds['y_cls_val'], preds['y_cls_pred'])
+                labels = ['Non-Promo', 'Promotional']
+                fig = go.Figure(data=go.Heatmap(
+                    z=cm, x=labels, y=labels,
+                    text=cm, texttemplate="%{text}",
+                    colorscale='Blues'
+                ))
+                fig.update_layout(
+                    title="Confusion Matrix — Promotional Classification (Validation)",
+                    xaxis_title="Predicted", yaxis_title="Actual", height=400
+                )
+                st.plotly_chart(fig, use_container_width=True)
+
+                # Business impact
+                if cm.shape == (2, 2):
+                    tn, fp, fn, tp = cm.ravel()
+                    st.subheader("💰 Business Impact Analysis (NB3)")
+                    bi1, bi2, bi3 = st.columns(3)
+                    with bi1:
+                        capture_rate = tp / (tp + fn) if (tp + fn) > 0 else 0
+                        st.metric("Opportunity Capture Rate", f"{capture_rate:.1%}")
+                    with bi2:
+                        st.metric("Missed Promo SKUs (FN)", f"{fn:,}")
+                    with bi3:
+                        st.metric("Over-prepared (FP)", f"{fp:,}")
+
+        with tab2:
+            if len(preds['y_reg_val']) > 0 and len(preds['y_reg_pred']) > 0:
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(
+                    x=preds['y_reg_val'], y=preds['y_reg_pred'],
+                    mode='markers',
+                    marker=dict(color='steelblue', opacity=0.5, size=4),
+                    name='Dự báo vs Thực tế'
+                ))
+                min_v = float(min(preds['y_reg_val'].min(), preds['y_reg_pred'].min()))
+                max_v = float(max(preds['y_reg_val'].max(), preds['y_reg_pred'].max()))
+                fig.add_trace(go.Scatter(
+                    x=[min_v, max_v], y=[min_v, max_v],
+                    mode='lines', name='Perfect fit',
+                    line=dict(color='red', dash='dash')
+                ))
+                fig.update_layout(
+                    title="Actual vs Predicted units_sold (Promotional SKUs — Validation)",
+                    xaxis_title="Actual units_sold",
+                    yaxis_title="Predicted units_sold",
+                    height=420
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            else:
+                st.info("Không đủ promotional records trong validation set để vẽ biểu đồ.")
+
+        with tab3:
+            fc = st.session_state.promo_forecaster
+            col_fi1, col_fi2 = st.columns(2)
+            with col_fi1:
+                fi_cls = fc.get_feature_importance(top_n=12, stage='cls')
+                if fi_cls is not None:
+                    fig = px.bar(fi_cls, x='Importance', y='Feature', orientation='h',
+                                 title="Stage 1 — Feature Importance (Classifier)",
+                                 color='Importance', color_continuous_scale='Blues')
+                    fig.update_layout(height=400, showlegend=False)
+                    st.plotly_chart(fig, use_container_width=True)
+            with col_fi2:
+                fi_reg = fc.get_feature_importance(top_n=12, stage='reg')
+                if fi_reg is not None:
+                    fig = px.bar(fi_reg, x='Importance', y='Feature', orientation='h',
+                                 title="Stage 2 — Feature Importance (Regressor)",
+                                 color='Importance', color_continuous_scale='Oranges')
+                    fig.update_layout(height=400, showlegend=False)
+                    st.plotly_chart(fig, use_container_width=True)
+
+# =============================================================================
+# STEP 5: GENERATE FORECASTS
+# =============================================================================
+if "promo_forecaster" in st.session_state:
+    st.markdown("---")
+    st.header("🔮 Bước 5: Dự báo tương lai")
+
+    col_f1, col_f2 = st.columns(2)
+
+    with col_f1:
+        if st.button("📈 Generate Forecast", type="primary"):
+            with st.spinner(f"Đang dự báo {forecast_days} ngày tới..."):
                 try:
-                    ml_data = st.session_state.get('processed_ml_data', st.session_state.sales_data)
-                    last_date = pd.to_datetime(ml_data['Invoice Date']).max()
-                    future_dates = pd.date_range(
-                        start=last_date + timedelta(days=1),
-                        periods=forecast_days, freq='D'
-                    )
-                    future_data = pd.DataFrame({'Invoice Date': future_dates})
-                    future_data['Year'] = future_data['Invoice Date'].dt.year
-                    future_data['Month'] = future_data['Invoice Date'].dt.month
-                    future_data['Day'] = future_data['Invoice Date'].dt.day
-                    future_data['DayOfWeek'] = future_data['Invoice Date'].dt.dayofweek
-                    future_data['Quarter'] = future_data['Invoice Date'].dt.quarter
+                    fc = st.session_state.promo_forecaster
+                    df_src = st.session_state.get('sku_level_data', train_data)
 
-                    for feature in st.session_state.feature_names:
-                        if feature not in future_data.columns:
-                            mean_value = ml_data[feature].mean() if feature in ml_data.columns else 0
-                            future_data[feature] = mean_value
-
-                    X_future = future_data[st.session_state.feature_names].fillna(0)
-                    X_future_scaled = st.session_state.scaler.transform(X_future)
-                    forecasts = st.session_state.ml_model.predict(X_future_scaled)
-
-                    forecast_df = pd.DataFrame({
-                        'Date': future_dates,
-                        'Predicted_Sales': forecasts
-                    })
+                    forecast_df = fc.forecast_future(df_src, horizon_days=forecast_days)
                     st.session_state.forecasts = forecast_df
-                    st.success(f"✅ Generated {forecast_days}-day forecast successfully!")
 
+                    audit(st.session_state.wms_user['username'], 'generate_forecast',
+                          f'{forecast_days} days, version {st.session_state.get("active_model_version","?")}')
+                    st.success(f"✅ Đã dự báo {forecast_days} ngày!")
                 except Exception as e:
-                    st.error(f"Error generating forecasts: {str(e)}")
+                    st.error(f"❌ Lỗi dự báo: {str(e)}")
 
-    with col2:
-        if 'forecasts' in st.session_state:
-            forecasts = st.session_state.forecasts
-            total_forecast = forecasts['Predicted_Sales'].sum()
-            avg_daily = forecasts['Predicted_Sales'].mean()
-            max_day = forecasts.loc[forecasts['Predicted_Sales'].idxmax(), 'Date']
-            st.write("**Forecast Summary:**")
-            st.write(f"- Total predicted sales: ${total_forecast:,.0f}")
-            st.write(f"- Average daily sales: ${avg_daily:,.0f}")
-            st.write(f"- Peak demand date: {max_day.strftime('%Y-%m-%d')}")
+    with col_f2:
+        if "forecasts" in st.session_state:
+            fc_df = st.session_state.forecasts
+            total_units = fc_df.get('Predicted_Units', fc_df.get('Predicted_Sales', pd.Series([0]))).sum()
+            total_sales = fc_df.get('Predicted_Sales', pd.Series([0])).sum()
+            peak_date = fc_df.loc[fc_df.get('Predicted_Units',
+                                            fc_df.get('Predicted_Sales')).idxmax(), 'Date']
+            promo_days = (fc_df.get('Promo_SKUs', pd.Series([0])) > 0).sum()
+            st.write("**Tóm tắt dự báo:**")
+            st.write(f"- Tổng units dự báo: **{total_units:,.0f}**")
+            st.write(f"- Doanh thu ước tính: **${total_sales:,.0f}**")
+            st.write(f"- Ngày nhu cầu cao nhất: **{peak_date.strftime('%Y-%m-%d')}**")
+            st.write(f"- Ngày có promotional SKUs: **{promo_days}**")
 
-# ── Forecast Visualization ────────────────────────────────────────────────────
-if 'forecasts' in st.session_state:
-    st.subheader("📊 Forecast Visualization")
-    try:
-        ml_data = st.session_state.get('processed_ml_data', st.session_state.sales_data)
-        if 'Invoice Date' in ml_data.columns:
-            recent_historical = ml_data.groupby('Invoice Date')['Total Sales'].sum().reset_index()
-            recent_historical = recent_historical.tail(30)
-            recent_historical['Type'] = 'Historical'
-            recent_historical = recent_historical.rename(columns={'Total Sales': 'Sales'})
+    if "forecasts" in st.session_state:
+        fc_df = st.session_state.forecasts
+        fig = go.Figure()
 
-            forecasts = st.session_state.forecasts.copy()
-            forecasts['Type'] = 'Forecast'
-            forecasts = forecasts.rename(columns={'Predicted_Sales': 'Sales'})
+        # Historical
+        df_src = st.session_state.get('sku_level_data', train_data)
+        if 'date' in df_src.columns and 'units_sold' in df_src.columns:
+            hist = df_src.groupby('date')['units_sold'].sum().reset_index().tail(60)
+            fig.add_trace(go.Scatter(
+                x=hist['date'], y=hist['units_sold'],
+                mode='lines', name='Lịch sử (units)',
+                line=dict(color='steelblue', width=2)
+            ))
 
-            combined_data = pd.concat([
-                recent_historical[['Invoice Date', 'Sales', 'Type']].rename(columns={'Invoice Date': 'Date'}),
-                forecasts[['Date', 'Sales', 'Type']]
-            ], ignore_index=True)
+        # Forecast
+        y_col = 'Predicted_Units' if 'Predicted_Units' in fc_df.columns else 'Predicted_Sales'
+        fig.add_trace(go.Scatter(
+            x=fc_df['Date'], y=fc_df[y_col],
+            mode='lines', name='Dự báo (units)',
+            line=dict(color='orange', width=2, dash='dash')
+        ))
 
-            fig = px.line(combined_data, x='Date', y='Sales', color='Type',
-                          title=f"Sales History & {forecast_days}-Day Forecast",
-                          labels={'Sales': 'Sales ($)', 'Date': 'Date'})
-            fig.update_traces(line=dict(width=3), selector=dict(name='Historical'))
-            fig.update_traces(line=dict(dash='dash', width=3), selector=dict(name='Forecast'))
-            fig.update_layout(height=500)
-            st.plotly_chart(fig, use_container_width=True)
+        # Promotional markers
+        if 'Promo_SKUs' in fc_df.columns:
+            promo_fc = fc_df[fc_df['Promo_SKUs'] > 0]
+            if len(promo_fc) > 0:
+                fig.add_trace(go.Scatter(
+                    x=promo_fc['Date'], y=promo_fc[y_col],
+                    mode='markers', name='Ngày Promotional',
+                    marker=dict(color='red', size=8, symbol='star')
+                ))
 
-    except Exception as e:
-        st.error(f"Error creating forecast visualization: {str(e)}")
+        fig.update_layout(
+            title=f"Lịch sử + Dự báo {forecast_days} ngày",
+            xaxis_title="Ngày", yaxis_title="Units",
+            height=450, hovermode='x unified'
+        )
+        st.plotly_chart(fig, use_container_width=True)
 
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("📥 Export Forecast Data"):
-            csv = st.session_state.forecasts.to_csv(index=False)
-            st.download_button(
-                label="Download Forecast CSV",
-                data=csv,
-                file_name=f"demand_forecast_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
-                mime="text/csv"
-            )
-    with col2:
-        if st.button("📊 Export Model Report"):
-            report = [
-                "MACHINE LEARNING FORECASTING REPORT",
-                "=" * 50,
-                f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-                f"Model Type: {model_type}",
-                f"Forecast Period: {forecast_days} days",
-                f"Version: {st.session_state.get('active_model_version', 'N/A')}",
-                "",
-                "MODEL PERFORMANCE:",
-                "-" * 30,
-            ]
-            if 'model_metrics' in st.session_state:
-                m = st.session_state.model_metrics
-                report += [
-                    f"Test R² Score: {m['test_r2']:.3f}",
-                    f"Test MAE: ${m['test_mae']:,.2f}",
-                    f"Test RMSE: ${m['test_rmse']:,.2f}",
-                    f"Cross-validation Score: {m['cv_mean']:.3f} (±{m['cv_std']:.3f})",
-                ]
-            report += ["", "FORECAST SUMMARY:", "-" * 30]
-            if 'forecasts' in st.session_state:
-                fc = st.session_state.forecasts
-                report += [
-                    f"Total Predicted Sales: ${fc['Predicted_Sales'].sum():,.2f}",
-                    f"Average Daily Sales: ${fc['Predicted_Sales'].mean():,.2f}",
-                    f"Peak Sales Date: {fc.loc[fc['Predicted_Sales'].idxmax(), 'Date'].strftime('%Y-%m-%d')}",
-                ]
-            st.download_button(
-                label="Download Model Report",
-                data="\n".join(report),
-                file_name=f"ml_forecast_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
-                mime="text/plain"
-            )
+        # Export
+        csv = fc_df.to_csv(index=False)
+        st.download_button(
+            label="📥 Tải xuống Forecast CSV",
+            data=csv,
+            file_name=f"forecast_{datetime.now().strftime('%Y%m%d')}.csv",
+            mime="text/csv"
+        )
 
-# ── Sidebar status ────────────────────────────────────────────────────────────
+# ── Sidebar ────────────────────────────────────────────────────────────────
 st.sidebar.markdown("---")
 st.sidebar.subheader("ML Model Status")
-if 'ml_model' in st.session_state:
-    st.sidebar.success("✅ Model trained")
-    if 'model_metrics' in st.session_state:
-        metrics = st.session_state.model_metrics
-        st.sidebar.write(f"**Accuracy:** {metrics['test_r2']:.3f}")
-    active_ver = st.session_state.get("active_model_version", "")
-    if active_ver:
-        st.sidebar.write(f"**Version:** {active_ver}")
+if "promo_forecaster" in st.session_state:
+    fc = st.session_state.promo_forecaster
+    st.sidebar.success("✅ Model trained (2-stage)")
+    st.sidebar.write(f"**Classifier:** {fc.cls_algorithm}")
+    st.sidebar.write(f"**Regressor:** {fc.reg_algorithm}")
+    if "model_metrics" in st.session_state:
+        m = st.session_state.model_metrics
+        st.sidebar.write(f"**F1:** {m.get('cls_f1', 0):.3f}")
+        st.sidebar.write(f"**R²:** {m.get('test_r2', 0):.3f}")
+    if ver := st.session_state.get("active_model_version", ""):
+        st.sidebar.write(f"**Version:** {ver}")
 else:
-    st.sidebar.warning("⚠️ Model not trained")
+    st.sidebar.warning("⚠️ Model chưa được train")
 
-if 'forecasts' in st.session_state:
+if "forecasts" in st.session_state:
     st.sidebar.success("✅ Forecasts generated")
-    st.sidebar.write(f"**Period:** {forecast_days} days")
+    st.sidebar.write(f"**Horizon:** {forecast_days} ngày")
 else:
-    st.sidebar.info("ℹ️ No forecasts generated")
+    st.sidebar.info("ℹ️ Chưa có dự báo")
 
 total_versions = len(model_registry.list_models())
 st.sidebar.write(f"**Saved versions:** {total_versions}")

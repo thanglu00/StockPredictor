@@ -29,9 +29,11 @@ def _save_registry(registry: dict):
 
 
 def save_model(model, scaler, feature_names, target_name, metrics,
-               model_type: str, data_info: dict, notes: str = "") -> str:
+               model_type: str, data_info: dict, notes: str = "",
+               extra: dict = None) -> str:
     """
     Save a trained model to disk with metadata and return the version string.
+    extra: optional dict of additional objects to store (e.g. promo_forecaster).
     """
     _ensure_dirs()
     registry = _load_registry()
@@ -48,6 +50,8 @@ def save_model(model, scaler, feature_names, target_name, metrics,
         "feature_names": feature_names,
         "target_name": target_name,
     }
+    if extra:
+        payload.update(extra)
     joblib.dump(payload, model_path)
 
     entry = {
@@ -157,6 +161,9 @@ def get_metrics_history() -> pd.DataFrame:
         row["Test MAE"] = round(metrics.get("test_mae", 0), 2)
         row["Test RMSE"] = round(metrics.get("test_rmse", 0), 2)
         row["CV Score"] = round(metrics.get("cv_mean", 0), 4)
+        row["Cls F1"] = round(metrics.get("cls_f1", 0), 4)
+        row["Cls AUC"] = round(metrics.get("cls_auc", 0), 4)
+        row["Reg MAPE"] = round(metrics.get("reg_mape", 0), 2)
         data_info = m.get("data_info", {})
         row["Training Rows"] = data_info.get("n_rows", "—")
         row["Data Range"] = data_info.get("date_range", "—")

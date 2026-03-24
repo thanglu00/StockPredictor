@@ -404,6 +404,14 @@ if st.button("▶️ Bắt đầu Train Pipeline", type="primary"):
             st.session_state.active_model_version = version
             st.session_state.sku_level_data = df_train
 
+            # Save split matrices for auto-tune step
+            st.session_state._tune_data = {
+                'X_tr': X_tr, 'y_cls_tr': y_cls_tr, 'y_reg_tr': y_reg_tr,
+                'X_v':  X_v,  'y_cls_v':  y_cls_v,  'y_reg_v':  y_reg_v,
+                'X_tr_promo': X_tr_promo, 'y_reg_tr_promo': y_reg_tr_promo,
+                'X_v_promo':  X_v_promo,  'y_reg_v_promo':  y_reg_v_promo,
+            }
+
             # Stage predictions for vis
             st.session_state.train_predictions = {
                 'y_cls_val': y_cls_v,
@@ -431,11 +439,149 @@ if st.button("▶️ Bắt đầu Train Pipeline", type="primary"):
             st.code(traceback.format_exc())
 
 # =============================================================================
-# STEP 4: MODEL PERFORMANCE
+# STEP 4: AUTO-TUNE (Temporal-aware RandomizedSearch)
+# =============================================================================
+if "promo_forecaster" in st.session_state and "_tune_data" in st.session_state:
+    st.markdown("---")
+    st.header("🎯 Bước 4: Auto-Tune Hyperparameters")
+    st.markdown(
+        "Tìm tự động bộ siêu tham số tốt nhất bằng **Temporal-aware RandomizedSearch** "
+        "(dùng đúng train/val split theo thời gian, không dùng cross-validation ngẫu nhiên)."
+    )
+
+    fc_cur: "PromoForecaster" = st.session_state.promo_forecaster
+    td = st.session_state._tune_data
+
+    col_t1, col_t2, col_t3 = st.columns(3)
+    with col_t1:
+        tune_target = st.selectbox(
+            "Tune stage nào?",
+            ["Cả hai (Stage 1 + Stage 2)", "Stage 1 — Classifier", "Stage 2 — Regressor"],
+        )
+    with col_t2:
+        n_iter = st.slider("Số lần thử (iterations)", min_value=5, max_value=50, value=20, step=5,
+                           help="Mỗi iteration = 1 bộ tham số ngẫu nhiên. Nhiều hơn = chính xác hơn nhưng chậm hơn.")
+    with col_t3:
+        st.markdown("**Thuật toán đang dùng:**")
+        st.write(f"- Stage 1: `{fc_cur.cls_algorithm}`")
+        st.write(f"- Stage 2: `{fc_cur.reg_algorithm}`")
+
+    # Check if algorithm has a search space
+    has_cls_space = fc_cur.cls_algorithm in PromoForecaster._TUNE_SPACES_CLS
+    has_reg_space = fc_cur.reg_algorithm in PromoForecaster._TUNE_SPACES_REG
+    if not has_cls_space and not has_reg_space:
+        st.warning("⚠️ Thuật toán hiện tại chưa có search space cho auto-tune. "
+                   "Chọn RF / XGBoost / LightGBM / CatBoost / GBM / Extra Trees.")
+    else:
+        if st.button("🔍 Bắt đầu Auto-Tune", type="primary"):
+            tune_log = {}
+
+            # ── Stage 1 Tuning ──────────────────────────────────────────
+            do_cls = tune_target in ["Cả hai (Stage 1 + Stage 2)", "Stage 1 — Classifier"]
+            if do_cls and has_cls_space:
+                st.subheader("🔧 Tuning Stage 1 — Classifier")
+                cls_before = fc_cur.cls_metrics.get('f1', 0)
+                prog_cls = st.progress(0, f"Stage 1 — Đang thử 0/{n_iter} combinations...")
+
+                completed = [0]
+                def cls_progress_cb(done, total):
+                    completed[0] = done
+                    prog_cls.progress(done / total, f"Stage 1 — {done}/{total} combinations...")
+
+                best_cls_params, cls_tune_df = fc_cur.tune_stage1(
+                    td['X_tr'], td['y_cls_tr'],
+                    td['X_v'],  td['y_cls_v'],
+                    algorithm=fc_cur.cls_algorithm,
+                    n_iter=n_iter,
+                    progress_cb=cls_progress_cb,
+                )
+                prog_cls.progress(1.0, "Stage 1 — Hoàn tất!")
+                cls_after = fc_cur.cls_metrics.get('f1', 0)
+                tune_log['cls'] = {'before': cls_before, 'after': cls_after, 'params': best_cls_params}
+
+                col_cb, col_ca = st.columns(2)
+                with col_cb:
+                    st.metric("F1 trước khi tune", f"{cls_before:.4f}")
+                with col_ca:
+                    delta = cls_after - cls_before
+                    st.metric("F1 sau khi tune", f"{cls_after:.4f}",
+                              delta=f"{delta:+.4f}", delta_color="normal")
+
+                if best_cls_params:
+                    st.write("**Best params tìm được:**")
+                    st.json(best_cls_params)
+
+                if len(cls_tune_df) > 0:
+                    with st.expander("📋 Chi tiết tất cả iterations (Stage 1)"):
+                        param_cols = [c for c in cls_tune_df.columns if c.startswith('param_')]
+                        show_cols  = ['Iteration', 'F1', 'Accuracy', 'Precision', 'Recall', 'AUC'] + param_cols
+                        show_cols  = [c for c in show_cols if c in cls_tune_df.columns]
+                        st.dataframe(cls_tune_df[show_cols], use_container_width=True, hide_index=True)
+
+            # ── Stage 2 Tuning ──────────────────────────────────────────
+            do_reg = tune_target in ["Cả hai (Stage 1 + Stage 2)", "Stage 2 — Regressor"]
+            if do_reg and has_reg_space:
+                st.subheader("🔧 Tuning Stage 2 — Regressor")
+                reg_before = fc_cur.reg_metrics.get('r2', 0)
+
+                if len(td['X_tr_promo']) == 0:
+                    st.warning("⚠️ Không có promotional records để tune Stage 2.")
+                else:
+                    prog_reg = st.progress(0, f"Stage 2 — Đang thử 0/{n_iter} combinations...")
+
+                    def reg_progress_cb(done, total):
+                        prog_reg.progress(done / total, f"Stage 2 — {done}/{total} combinations...")
+
+                    best_reg_params, reg_tune_df = fc_cur.tune_stage2(
+                        td['X_tr_promo'], td['y_reg_tr_promo'],
+                        td['X_v_promo'],  td['y_reg_v_promo'],
+                        algorithm=fc_cur.reg_algorithm,
+                        n_iter=n_iter,
+                        progress_cb=reg_progress_cb,
+                    )
+                    prog_reg.progress(1.0, "Stage 2 — Hoàn tất!")
+                    reg_after = fc_cur.reg_metrics.get('r2', 0)
+                    tune_log['reg'] = {'before': reg_before, 'after': reg_after, 'params': best_reg_params}
+
+                    col_rb, col_ra = st.columns(2)
+                    with col_rb:
+                        st.metric("R² trước khi tune", f"{reg_before:.4f}")
+                    with col_ra:
+                        delta = reg_after - reg_before
+                        st.metric("R² sau khi tune", f"{reg_after:.4f}",
+                                  delta=f"{delta:+.4f}", delta_color="normal")
+
+                    if best_reg_params:
+                        st.write("**Best params tìm được:**")
+                        st.json(best_reg_params)
+
+                    if len(reg_tune_df) > 0:
+                        with st.expander("📋 Chi tiết tất cả iterations (Stage 2)"):
+                            param_cols = [c for c in reg_tune_df.columns if c.startswith('param_')]
+                            show_cols  = ['Iteration', 'R2', 'MAE', 'RMSE', 'MAPE'] + param_cols
+                            show_cols  = [c for c in show_cols if c in reg_tune_df.columns]
+                            st.dataframe(reg_tune_df[show_cols], use_container_width=True, hide_index=True)
+
+            # ── Update session state with tuned model ───────────────────
+            st.session_state.promo_forecaster = fc_cur
+            st.session_state.ml_model = fc_cur.reg_model
+            st.session_state.cls_model = fc_cur.cls_model
+
+            # Update metrics in session state
+            mm = st.session_state.model_metrics
+            mm['cls_f1']    = fc_cur.cls_metrics.get('f1', mm.get('cls_f1', 0))
+            mm['reg_r2']    = fc_cur.reg_metrics.get('r2', mm.get('reg_r2', 0))
+            st.session_state.model_metrics = mm
+
+            st.success("✅ Auto-tune hoàn tất! Model đã được cập nhật trong session. "
+                       "Chạy lại Forecast để sinh dự báo mới với model đã tune.")
+
+# =============================================================================
+# STEP 5: MODEL PERFORMANCE
 # =============================================================================
 if "promo_forecaster" in st.session_state and "model_metrics" in st.session_state:
     st.markdown("---")
-    st.header("📊 Bước 4: Kết quả Đánh giá")
+    st.header("📊 Bước 5: Kết quả Đánh giá")
 
     metrics = st.session_state.model_metrics
     ver = st.session_state.get("active_model_version", "")
@@ -553,11 +699,11 @@ if "promo_forecaster" in st.session_state and "model_metrics" in st.session_stat
                     st.plotly_chart(fig, use_container_width=True)
 
 # =============================================================================
-# STEP 5: GENERATE FORECASTS
+# STEP 6: GENERATE FORECASTS
 # =============================================================================
 if "promo_forecaster" in st.session_state:
     st.markdown("---")
-    st.header("🔮 Bước 5: Dự báo tương lai")
+    st.header("🔮 Bước 6: Dự báo tương lai")
 
     col_f1, col_f2 = st.columns(2)
 

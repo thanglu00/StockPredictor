@@ -271,5 +271,54 @@
     "role": "admin",
     "action": "REPORT",
     "detail": "Xu\u1ea5t b\u00e1o c\u00e1o t\u1ed5ng h\u1ee3p"
+  },
+  {
+    "timestamp": "2026-03-24T04:20:33",
+    "username": "admin",
+    "role": "admin",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-24T04:20:51",
+    "username": "admin",
+    "role": "admin",
+    "action": "SKU_BREAK",
+    "detail": "Exploded 9,637 \u2192 300,000 records"
+  },
+  {
+    "timestamp": "2026-03-24T04:25:27",
+    "username": "admin",
+    "role": "admin",
+    "action": "train_model",
+    "detail": "Trained v10_20260324_042526 \u2014 Gradient Boosting + XGBoost"
+  },
+  {
+    "timestamp": "2026-03-24T04:25:56",
+    "username": "admin",
+    "role": "admin",
+    "action": "generate_forecast",
+    "detail": "30 days, version v10_20260324_042526"
+  },
+  {
+    "timestamp": "2026-03-24T04:27:56",
+    "username": "admin",
+    "role": "admin",
+    "action": "EXPORT",
+    "detail": "Xu\u1ea5t khuy\u1ebfn ngh\u1ecb t\u1ed3n kho (14 ng\u00e0y)"
+  },
+  {
+    "timestamp": "2026-03-24T04:28:06",
+    "username": "admin",
+    "role": "admin",
+    "action": "WHATIF",
+    "detail": "K\u1ecbch b\u1ea3n: 'K\u1ecbch b\u1ea3n 04:28' | demand=+0% | LT=7d | stock=5000"
+  },
+  {
+    "timestamp": "2026-03-24T04:28:27",
+    "username": "admin",
+    "role": "admin",
+    "action": "REPORT",
+    "detail": "Xu\u1ea5t b\u00e1o c\u00e1o t\u1ed5ng h\u1ee3p"
   }
 ]

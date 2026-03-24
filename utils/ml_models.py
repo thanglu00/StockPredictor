@@ -268,6 +268,8 @@ class PromoForecaster:
         """Label-encode categoricals, return encoded array"""
         df_enc = df.copy()
         for col in cat_cols:
+            if col not in df_enc.columns:
+                df_enc[col] = 'Unknown'
             df_enc[col] = df_enc[col].fillna('Unknown').astype(str)
             if fit:
                 le = LabelEncoder()

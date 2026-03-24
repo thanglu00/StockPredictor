@@ -657,13 +657,25 @@ class PromoForecaster:
             top_skus = ['ALL']
 
         # Build future rows using last-known features per SKU
-        last_row_per_sku = (
-            sku_df_featured[sku_df_featured['sku_id'].isin(top_skus)]
-            .sort_values('date')
-            .groupby('sku_id')
-            .last()
-            .reset_index()
-        )
+        if 'sku_id' in sku_df_featured.columns and top_skus != ['ALL']:
+            last_row_per_sku = (
+                sku_df_featured[sku_df_featured['sku_id'].isin(top_skus)]
+                .sort_values('date')
+                .groupby('sku_id')
+                .last()
+                .reset_index()
+            )
+        elif 'sku_id' in sku_df_featured.columns:
+            last_row_per_sku = (
+                sku_df_featured.sort_values('date')
+                .groupby('sku_id')
+                .last()
+                .reset_index()
+            )
+        else:
+            # No sku_id column — use the last row as a single aggregate record
+            last_row_per_sku = sku_df_featured.sort_values('date').tail(1).copy()
+            last_row_per_sku.insert(0, 'sku_id', 'ALL')
 
         future_rows = []
         for future_date in future_dates:

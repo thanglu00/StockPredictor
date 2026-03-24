@@ -200,35 +200,35 @@ with col1:
             st.info("Không tìm thấy cột SKU/sản phẩm.")
     except Exception as e:
         st.error(f"Error calculating SKU priorities: {str(e)}")
-    
-    with col2:
-        st.subheader("📈 Inventory Actions")
-        
-        # Generate action recommendations based on forecasts
-        spike_dates = forecasts[forecasts['Is_Spike']]['Date'].tolist()
-        
-        if len(spike_dates) > 0:
-            st.write("**Upcoming Demand Spikes:**")
-            today_ts = pd.Timestamp(datetime.now().date())
-            for i, date in enumerate(spike_dates[:5]):  # Show first 5 spikes
-                date_ts = pd.Timestamp(date)
-                days_ahead = (date_ts - today_ts).days
-                spike_intensity = forecasts[forecasts['Date'] == date_ts]['Spike_Intensity'].iloc[0]
-                
-                if days_ahead > 0:
-                    st.warning(f"📅 **{date.strftime('%m/%d/%Y')}** ({days_ahead} days ahead)")
-                    st.write(f"   Spike intensity: +{spike_intensity:.1f}%")
-                    
-                    if days_ahead <= 7:
-                        st.write("   🚨 **Action Required:** Increase stock levels")
-                    elif days_ahead <= 14:
-                        st.write("   ⚠️ **Action Suggested:** Prepare inventory")
-                    else:
-                        st.write("   ℹ️ **Monitor:** Plan ahead")
-                    
-                    st.markdown("---")
-        else:
-            st.info("No significant demand spikes predicted in the forecast period.")
+
+with col2:
+    st.subheader("📈 Inventory Actions")
+
+    # Generate action recommendations based on forecasts
+    spike_dates = forecasts[forecasts['Is_Spike']]['Date'].tolist()
+
+    if len(spike_dates) > 0:
+        st.write("**Upcoming Demand Spikes:**")
+        today_ts = pd.Timestamp(datetime.now().date())
+        for i, date in enumerate(spike_dates[:5]):  # Show first 5 spikes
+            date_ts = pd.Timestamp(date)
+            days_ahead = (date_ts - today_ts).days
+            spike_intensity = forecasts[forecasts['Date'] == date_ts]['Spike_Intensity'].iloc[0]
+
+            if days_ahead > 0:
+                st.warning(f"📅 **{date.strftime('%m/%d/%Y')}** ({days_ahead} days ahead)")
+                st.write(f"   Spike intensity: +{spike_intensity:.1f}%")
+
+                if days_ahead <= 7:
+                    st.write("   🚨 **Action Required:** Increase stock levels")
+                elif days_ahead <= 14:
+                    st.write("   ⚠️ **Action Suggested:** Prepare inventory")
+                else:
+                    st.write("   ℹ️ **Monitor:** Plan ahead")
+
+                st.markdown("---")
+    else:
+        st.info("No significant demand spikes predicted in the forecast period.")
 
 # Inventory Optimization
 st.markdown("---")

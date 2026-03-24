@@ -30,10 +30,12 @@ def _save_registry(registry: dict):
 
 def save_model(model, scaler, feature_names, target_name, metrics,
                model_type: str, data_info: dict, notes: str = "",
-               extra: dict = None) -> str:
+               extra: dict = None,
+               training_source: str = "web_train") -> str:
     """
     Save a trained model to disk with metadata and return the version string.
     extra: optional dict of additional objects to store (e.g. promo_forecaster).
+    training_source: "web_train" | "web_tune" | "admin_upload"
     """
     _ensure_dirs()
     registry = _load_registry()
@@ -64,9 +66,99 @@ def save_model(model, scaler, feature_names, target_name, metrics,
         "data_info": data_info,
         "notes": notes,
         "is_active": True,
+        "training_source": training_source,
     }
 
     # Deactivate previous active
+    for m in registry["models"]:
+        m["is_active"] = False
+
+    registry["models"].append(entry)
+    registry["active_version"] = version
+    _save_registry(registry)
+
+    return version
+
+
+def register_uploaded_model(file_bytes: bytes, notes: str = "",
+                             uploaded_by: str = "admin") -> str:
+    """
+    Register an admin-uploaded .joblib model file into the registry.
+    The file must contain a dict with a 'promo_forecaster' key,
+    OR be a PromoForecaster instance directly.
+    Returns the version string.
+    Raises ValueError if the payload is invalid.
+    """
+    import io
+    from utils.ml_models import PromoForecaster
+
+    buf = io.BytesIO(file_bytes)
+    try:
+        payload = joblib.load(buf)
+    except Exception as exc:
+        raise ValueError(f"Không thể đọc file: {exc}")
+
+    # Normalise: accept raw PromoForecaster or dict containing one
+    if isinstance(payload, PromoForecaster):
+        forecaster = payload
+        payload = {
+            "promo_forecaster": forecaster,
+            "model": forecaster.reg_model,
+            "scaler": forecaster.reg_scaler,
+            "feature_names": forecaster.feature_cols,
+            "target_name": "units_sold",
+        }
+    elif isinstance(payload, dict) and "promo_forecaster" in payload:
+        forecaster = payload["promo_forecaster"]
+        if not isinstance(forecaster, PromoForecaster):
+            raise ValueError("'promo_forecaster' trong file không phải PromoForecaster.")
+    else:
+        raise ValueError(
+            "File không hợp lệ. Cần dict với key 'promo_forecaster' "
+            "hoặc một PromoForecaster object."
+        )
+
+    # Validate forecaster has required attributes
+    for attr in ("cls_model", "reg_model", "feature_cols"):
+        if not hasattr(forecaster, attr) or getattr(forecaster, attr) is None:
+            raise ValueError(f"PromoForecaster thiếu attribute '{attr}'.")
+
+    _ensure_dirs()
+    registry = _load_registry()
+
+    version_num = len(registry["models"]) + 1
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    version = f"v{version_num}_{timestamp}"
+    model_path = os.path.join(REGISTRY_DIR, f"model_{version}.joblib")
+
+    joblib.dump(payload, model_path)
+
+    # Extract metrics from forecaster if available
+    metrics = {}
+    if hasattr(forecaster, "cls_metrics") and forecaster.cls_metrics:
+        metrics.update({f"cls_{k}": v for k, v in forecaster.cls_metrics.items()})
+    if hasattr(forecaster, "reg_metrics") and forecaster.reg_metrics:
+        metrics.update({f"reg_{k}": v for k, v in forecaster.reg_metrics.items()})
+        metrics["test_r2"] = forecaster.reg_metrics.get("r2", 0)
+        metrics["test_mae"] = forecaster.reg_metrics.get("mae", 0)
+        metrics["test_rmse"] = forecaster.reg_metrics.get("rmse", 0)
+
+    entry = {
+        "version": version,
+        "version_num": version_num,
+        "model_type": f"Upload: {forecaster.cls_algorithm} + {forecaster.reg_algorithm}",
+        "trained_at": datetime.now().isoformat(),
+        "model_path": model_path,
+        "metrics": metrics,
+        "data_info": {
+            "n_features": len(forecaster.feature_cols),
+            "uploaded_by": uploaded_by,
+        },
+        "notes": notes,
+        "is_active": True,
+        "training_source": "admin_upload",
+    }
+
     for m in registry["models"]:
         m["is_active"] = False
 
@@ -167,6 +259,9 @@ def get_metrics_history() -> pd.DataFrame:
         data_info = m.get("data_info", {})
         row["Training Rows"] = data_info.get("n_rows", "—")
         row["Data Range"] = data_info.get("date_range", "—")
+        src = m.get("training_source", "")
+        row["Source"] = {"admin_upload": "🔼 Upload", "web_train": "🖥️ Train",
+                         "web_tune": "🎯 Tune"}.get(src, src or "—")
         rows.append(row)
 
     return pd.DataFrame(rows)

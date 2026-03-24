@@ -117,5 +117,54 @@
     "role": "admin",
     "action": "LOGIN",
     "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-24T03:10:05",
+    "username": "admin",
+    "role": "admin",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-24T03:10:32",
+    "username": "admin",
+    "role": "admin",
+    "action": "SKU_BREAK",
+    "detail": "Exploded 9,637 \u2192 300,000 records"
+  },
+  {
+    "timestamp": "2026-03-24T03:14:38",
+    "username": "admin",
+    "role": "admin",
+    "action": "train_model",
+    "detail": "Trained v5_20260324_031438 \u2014 Gradient Boosting + XGBoost"
+  },
+  {
+    "timestamp": "2026-03-24T03:16:34",
+    "username": "admin",
+    "role": "admin",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
+  },
+  {
+    "timestamp": "2026-03-24T03:17:39",
+    "username": "admin",
+    "role": "admin",
+    "action": "SKU_BREAK",
+    "detail": "Exploded 9,637 \u2192 300,000 records"
+  },
+  {
+    "timestamp": "2026-03-24T03:21:41",
+    "username": "admin",
+    "role": "admin",
+    "action": "train_model",
+    "detail": "Trained v6_20260324_032141 \u2014 Gradient Boosting + XGBoost"
+  },
+  {
+    "timestamp": "2026-03-24T03:22:46",
+    "username": "admin",
+    "role": "admin",
+    "action": "generate_forecast",
+    "detail": "30 days, version v6_20260324_032141"
   }
 ]

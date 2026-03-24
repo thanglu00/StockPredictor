@@ -27,15 +27,28 @@ if not require(["data", "model", "forecast"]):
     st.stop()
 
 # Get data
-forecasts = st.session_state.forecasts.copy()
+forecasts  = st.session_state.forecasts.copy()
 sales_data = st.session_state.sales_data.copy()
 forecasts["Date"] = pd.to_datetime(forecasts["Date"])
 
-# Dynamic column detection
-product_col = next((c for c in ["Product", "product", "SKU", "sku", "Item", "name"] if c in sales_data.columns), None)
-date_col    = next((c for c in ["Invoice Date", "invoice_date", "Date", "date", "Order Date"] if c in sales_data.columns), None)
-units_col   = next((c for c in ["Units Sold", "units_sold", "Units", "Quantity", "quantity"] if c in sales_data.columns), None)
-sales_col   = next((c for c in ["Total Sales", "total_sales", "Sales", "Revenue", "revenue"] if c in sales_data.columns), None)
+# Ưu tiên sku_level_data (có mã SKU cụ thể + category_group)
+_sku_lvl = st.session_state.get("sku_level_data")
+if _sku_lvl is not None and isinstance(_sku_lvl, pd.DataFrame) and len(_sku_lvl) > 0:
+    sku_data      = _sku_lvl.copy()
+    using_sku_lvl = True
+    product_col   = next((c for c in ["sku_id", "sku"] if c in sku_data.columns), None)
+    category_col  = next((c for c in ["category_group", "category"] if c in sku_data.columns), None)
+    date_col      = next((c for c in ["date", "invoice_date"] if c in sku_data.columns), None)
+    units_col     = next((c for c in ["units_sold", "units"] if c in sku_data.columns), None)
+    sales_col     = next((c for c in ["total_sales", "sales"] if c in sku_data.columns), None)
+else:
+    sku_data      = sales_data
+    using_sku_lvl = False
+    product_col   = next((c for c in ["Product", "product", "SKU", "sku", "Item", "name"] if c in sales_data.columns), None)
+    category_col  = next((c for c in ["Product Category", "Category", "Retailer", "category"] if c in sales_data.columns), None)
+    date_col      = next((c for c in ["Invoice Date", "invoice_date", "Date", "date"] if c in sales_data.columns), None)
+    units_col     = next((c for c in ["Units Sold", "units_sold", "Units", "Quantity"] if c in sales_data.columns), None)
+    sales_col     = next((c for c in ["Total Sales", "total_sales", "Sales", "Revenue"] if c in sales_data.columns), None)
 
 # Demand Analysis
 st.header("📊 Demand Spike Detection")
@@ -123,66 +136,70 @@ st.markdown("---")
 st.header("📦 SKU Management Recommendations")
 
 # Generate SKU-level recommendations
-if st.session_state.product_metadata is not None:
-    
-    col1, col2 = st.columns(2)
-    
-    with col1:
-        st.subheader("🔥 High-Priority SKUs")
-        
-        # Calculate SKU priorities based on historical data
-        try:
-            if product_col:
-                agg_d = {}
-                if sales_col and sales_col in sales_data.columns:
-                    agg_d[sales_col] = ['sum', 'mean', 'std']
-                if units_col and units_col in sales_data.columns:
-                    agg_d[units_col] = 'sum'
-                
-                if agg_d:
-                    sku_performance = sales_data.groupby(product_col).agg(agg_d).round(2)
-                    sku_performance.columns = ['_'.join(c) if isinstance(c, tuple) else c
-                                               for c in sku_performance.columns]
-                    sku_performance = sku_performance.reset_index()
-                    
-                    s_sum_c  = f"{sales_col}_sum"  if sales_col else None
-                    s_mean_c = f"{sales_col}_mean" if sales_col else None
-                    s_std_c  = f"{sales_col}_std"  if sales_col else None
-                    u_sum_c  = f"{units_col}_sum"  if units_col else None
-                    
-                    if s_sum_c and s_sum_c in sku_performance.columns:
-                        sku_performance['Volatility'] = (
-                            sku_performance[s_std_c] / sku_performance[s_mean_c].replace(0, 1)
-                        ).fillna(0)
-                        sku_performance['Priority_Score'] = (
-                            sku_performance[s_sum_c] * 0.4 +
-                            (sku_performance[u_sum_c] * 0.3 if u_sum_c and u_sum_c in sku_performance.columns else 0) +
-                            sku_performance['Volatility'] * 1000 * 0.3
-                        )
-                    elif u_sum_c and u_sum_c in sku_performance.columns:
-                        sku_performance['Priority_Score'] = sku_performance[u_sum_c]
-                    else:
-                        sku_performance['Priority_Score'] = 1
-                    
-                    top_skus = sku_performance.nlargest(10, 'Priority_Score')
-                    
-                    for idx, row in top_skus.iterrows():
-                        with st.container():
-                            st.write(f"**{row[product_col]}**")
-                            col_a, col_b, col_c = st.columns(3)
-                            with col_a:
-                                if s_sum_c and s_sum_c in row:
-                                    st.write(f"Sales: ${row[s_sum_c]:,.0f}")
-                            with col_b:
-                                if u_sum_c and u_sum_c in row:
-                                    st.write(f"Units: {row[u_sum_c]:,.0f}")
-                            with col_c:
-                                st.write(f"Priority: {row['Priority_Score']:.0f}")
-                            st.markdown("---")
-            else:
-                st.info("Không tìm thấy cột sản phẩm trong dữ liệu.")
-        except Exception as e:
-            st.error(f"Error calculating SKU priorities: {str(e)}")
+col1, col2 = st.columns(2)
+
+with col1:
+    sku_label = "Mã SKU cụ thể" if using_sku_lvl else "Nhóm sản phẩm"
+    st.subheader(f"🔥 High-Priority {sku_label}s")
+
+    if not using_sku_lvl:
+        st.caption("⚠️ Chưa có sku_level_data — đang hiển thị theo nhóm category. Phân rã SKU ở trang Data Upload để thấy mã SKU cụ thể.")
+
+    try:
+        if product_col:
+            agg_d = {}
+            if units_col and units_col in sku_data.columns:
+                agg_d[units_col] = ['sum', 'mean', 'std']
+            if sales_col and sales_col in sku_data.columns:
+                agg_d[sales_col] = 'sum'
+
+            grp_cols = [product_col] + ([category_col] if category_col and using_sku_lvl else [])
+
+            if agg_d:
+                sku_performance = sku_data.groupby(grp_cols).agg(agg_d).round(2)
+                sku_performance.columns = ['_'.join(c) if isinstance(c, tuple) else c
+                                           for c in sku_performance.columns]
+                sku_performance = sku_performance.reset_index()
+
+                u_sum_c  = f"{units_col}_sum"  if units_col else None
+                u_mean_c = f"{units_col}_mean" if units_col else None
+                u_std_c  = f"{units_col}_std"  if units_col else None
+                s_sum_c  = f"{sales_col}_sum"  if sales_col else None
+
+                if u_sum_c and u_sum_c in sku_performance.columns:
+                    sku_performance['Volatility'] = (
+                        sku_performance[u_std_c] / sku_performance[u_mean_c].replace(0, 1)
+                    ).fillna(0) if u_std_c in sku_performance.columns else 0
+                    sku_performance['Priority_Score'] = (
+                        sku_performance[u_sum_c] * 0.6 +
+                        (sku_performance[s_sum_c] * 0.2 if s_sum_c and s_sum_c in sku_performance.columns else 0) +
+                        sku_performance['Volatility'] * 1000 * 0.2
+                    )
+                else:
+                    sku_performance['Priority_Score'] = 1
+
+                top_skus = sku_performance.nlargest(10, 'Priority_Score')
+
+                for _, row in top_skus.iterrows():
+                    with st.container():
+                        header = f"**{row[product_col]}**"
+                        if category_col and category_col in row.index:
+                            header += f"  `{row[category_col]}`"
+                        st.write(header)
+                        col_a, col_b, col_c = st.columns(3)
+                        with col_a:
+                            if u_sum_c and u_sum_c in row:
+                                st.write(f"Units: {row[u_sum_c]:,.1f}")
+                        with col_b:
+                            if s_sum_c and s_sum_c in row:
+                                st.write(f"Sales: ${row[s_sum_c]:,.0f}")
+                        with col_c:
+                            st.write(f"Priority: {row['Priority_Score']:.0f}")
+                        st.markdown("---")
+        else:
+            st.info("Không tìm thấy cột SKU/sản phẩm.")
+    except Exception as e:
+        st.error(f"Error calculating SKU priorities: {str(e)}")
     
     with col2:
         st.subheader("📈 Inventory Actions")
@@ -226,50 +243,42 @@ with col1:
     service_level = st.slider("Target Service Level (%)", 90, 99, 95) / 100
     lead_time_days = st.number_input("Lead Time (days)", 1, 30, 7)
     
-    # Calculate safety stock for top products
+    # Calculate safety stock using sku_data (real SKU codes when available)
     if product_col:
         try:
-            # Calculate demand variability
-            if product_col and units_col and date_col and units_col in sales_data.columns:
-                daily_demand = (
-                    sales_data.groupby([product_col, date_col])[units_col]
-                    .sum().reset_index()
-                )
-                demand_stats = (
-                    daily_demand.groupby(product_col)[units_col]
-                    .agg(['mean', 'std']).reset_index()
-                )
+            from scipy.stats import norm
+            z_score = norm.ppf(service_level)
+
+            if units_col and units_col in sku_data.columns:
+                if date_col and date_col in sku_data.columns:
+                    daily = (
+                        sku_data.groupby([product_col, date_col])[units_col]
+                        .sum().reset_index()
+                    )
+                    demand_stats = (
+                        daily.groupby(product_col)[units_col]
+                        .agg(['mean', 'std']).reset_index()
+                    )
+                else:
+                    demand_stats = (
+                        sku_data.groupby(product_col)[units_col]
+                        .agg(['mean', 'std']).reset_index()
+                    )
                 demand_stats = demand_stats.dropna()
-            elif product_col and units_col and units_col in sales_data.columns:
-                demand_stats = (
-                    sales_data.groupby(product_col)[units_col]
-                    .agg(['mean', 'std']).reset_index()
-                )
-                demand_stats = demand_stats.dropna()
-            else:
-                demand_stats = pd.DataFrame()
-            
-            if demand_stats.empty:
-                st.info("Cần cột sản phẩm, ngày và số lượng để tính safety stock.")
-            else:
-                # Z-score for service level
-                from scipy.stats import norm
-                z_score = norm.ppf(service_level)
-                
-                # Calculate safety stock
-                demand_stats['Safety_Stock'] = z_score * demand_stats['std'] * np.sqrt(lead_time_days)
+                demand_stats['std'] = demand_stats['std'].fillna(demand_stats['mean'] * 0.3)
+                demand_stats['Safety_Stock']  = z_score * demand_stats['std'] * np.sqrt(lead_time_days)
                 demand_stats['Reorder_Point'] = demand_stats['mean'] * lead_time_days + demand_stats['Safety_Stock']
-                
-                # Display top 10
+
                 top_demand = demand_stats.nlargest(10, 'mean')
-                
-                st.write("**Safety Stock Recommendations:**")
-                for idx, row in top_demand.iterrows():
+                sku_lbl = "Mã SKU" if using_sku_lvl else "Nhóm"
+                st.write(f"**Safety Stock (Top 10 {sku_lbl} — nhu cầu cao nhất):**")
+                for _, row in top_demand.iterrows():
                     st.write(f"**{row[product_col]}**")
-                    st.write(f"  Safety Stock: {row['Safety_Stock']:.0f} units")
-                    st.write(f"  Reorder Point: {row['Reorder_Point']:.0f} units")
+                    st.write(f"  Safety Stock: {row['Safety_Stock']:.1f} units")
+                    st.write(f"  Reorder Point: {row['Reorder_Point']:.1f} units")
                     st.markdown("---")
-                
+            else:
+                st.info("Cần cột số lượng (units_sold) để tính safety stock.")
         except Exception as e:
             st.error(f"Error calculating safety stock: {str(e)}")
 

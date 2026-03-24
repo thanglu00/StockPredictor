@@ -677,6 +677,37 @@ class PromoForecaster:
             last_row_per_sku = sku_df_featured.sort_values('date').tail(1).copy()
             last_row_per_sku.insert(0, 'sku_id', 'ALL')
 
+        # ── Per-SKU historical daily average (used as non-promo baseline) ──────
+        # Rolling-7 is often 0 for sparse data, so we use actual average:
+        # total units sold ÷ number of calendar days in the dataset.
+        n_history_days = max(
+            (sku_df_featured['date'].max() - sku_df_featured['date'].min()).days, 1
+        )
+        if 'sku_id' in sku_df_featured.columns and 'units_sold' in sku_df_featured.columns:
+            sku_hist_totals = sku_df_featured.groupby('sku_id')['units_sold'].sum()
+            global_daily_per_sku = float(sku_hist_totals.mean() / n_history_days)
+            sku_daily_avg = (sku_hist_totals / n_history_days).to_dict()
+        else:
+            global_daily_per_sku = (
+                float(sku_df_featured['units_sold'].sum()) / n_history_days
+                if 'units_sold' in sku_df_featured.columns else 1.0
+            )
+            sku_daily_avg = {}
+
+        # ── Historical promo uplift multiplier ────────────────────────────────
+        # Compare average promo-day units vs non-promo-day units to calibrate
+        # the Stage 2 regressor output scale.
+        if 'is_promotional' in sku_df_featured.columns and 'units_sold' in sku_df_featured.columns:
+            promo_df_hist = sku_df_featured[sku_df_featured['is_promotional'] == 1]
+            nonpromo_df_hist = sku_df_featured[sku_df_featured['is_promotional'] == 0]
+            n_promo_days_hist = max(promo_df_hist['date'].nunique(), 1)
+            n_nonpromo_days_hist = max(nonpromo_df_hist['date'].nunique(), 1)
+            avg_promo_daily = float(promo_df_hist['units_sold'].sum()) / n_promo_days_hist
+            avg_nonpromo_daily = float(nonpromo_df_hist['units_sold'].sum()) / n_nonpromo_days_hist
+            promo_uplift_ratio = avg_promo_daily / max(avg_nonpromo_daily, 1e-9)
+        else:
+            promo_uplift_ratio = 1.3  # default 30% lift during promotions
+
         future_rows = []
         for future_date in future_dates:
             for _, sku_row in last_row_per_sku.iterrows():
@@ -697,6 +728,11 @@ class PromoForecaster:
                 row['sales_lag_30'] = 0
                 row['rolling_7'] = sku_row.get('rolling_7', sku_row.get('units_sold', 0))
                 row['units_sold'] = 0
+                # Historical daily baseline for this SKU (non-promo floor)
+                _sku_key = sku_row.get('sku_id', 'ALL')
+                row['_daily_baseline'] = float(
+                    sku_daily_avg.get(_sku_key, global_daily_per_sku)
+                )
                 future_rows.append(row)
 
         if not future_rows:
@@ -724,6 +760,12 @@ class PromoForecaster:
             X_cls = X_future
         promo_pred = self.cls_model.predict(X_cls)
 
+        # ── Retrieve per-row daily baseline (passed in via future_enc) ──────────
+        if '_daily_baseline' in future_enc.columns:
+            daily_baseline_arr = future_enc['_daily_baseline'].values.astype(float)
+        else:
+            daily_baseline_arr = np.full(len(X_future), global_daily_per_sku)
+
         # Stage 2: Predict quantity for promotional records
         predicted_units = np.zeros(len(X_future))
         promo_mask = promo_pred == 1
@@ -732,13 +774,19 @@ class PromoForecaster:
             X_promo = X_future[promo_mask]
             if self.reg_needs_scale:
                 X_promo = self.reg_scaler.transform(X_promo)
-            qty_pred = np.maximum(self.reg_model.predict(X_promo), 0)
-            predicted_units[promo_mask] = qty_pred
+            qty_raw = np.maximum(self.reg_model.predict(X_promo), 0)
+            # Regressor was trained on fractional exploded units_sold values.
+            # If the raw output is less than the historical baseline × uplift ratio,
+            # fall back to baseline × uplift so promo days always exceed normal days.
+            promo_floor = daily_baseline_arr[promo_mask] * max(promo_uplift_ratio, 1.0)
+            predicted_units[promo_mask] = np.maximum(qty_raw, promo_floor)
 
-        # For non-promotional, use a small baseline (rolling mean)
+        # For non-promotional days: use historical daily average (correct baseline).
+        # rolling_7 is often 0 for sparse/sampled data, so daily_baseline is more reliable.
         if (~promo_mask).sum() > 0:
-            baseline = future_enc['rolling_7'].values[~promo_mask] * 0.5
-            predicted_units[~promo_mask] = np.maximum(baseline, 0)
+            predicted_units[~promo_mask] = np.maximum(
+                daily_baseline_arr[~promo_mask], 0
+            )
 
         future_df['predicted_units'] = predicted_units
         future_df['is_promo_pred'] = promo_pred.astype(int)

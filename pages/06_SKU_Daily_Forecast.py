@@ -168,6 +168,7 @@ with col_date:
 with col_info:
     ts_sel = pd.Timestamp(selected_date)
     fc_row = forecasts[forecasts["Date"] == ts_sel]
+    total_pred = 0.0
     if not fc_row.empty:
         total_pred = float(fc_row["Predicted_Sales"].iloc[0])
         st.metric("Tổng doanh số dự đoán ngày này", f"${total_pred:,.0f}")

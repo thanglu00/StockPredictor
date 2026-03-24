@@ -58,9 +58,12 @@ fc["Forecast_Adjusted"] = fc["Predicted_Sales"] * (1 + demand_change / 100)
 from scipy.stats import norm
 z = norm.ppf(service_level)
 
-avg_daily_units_base = sales_data["Units Sold"].mean() if "Units Sold" in sales_data.columns else 100
-avg_price = (sales_data["Total Sales"].sum() / sales_data["Units Sold"].sum()
-             if "Units Sold" in sales_data.columns and sales_data["Units Sold"].sum() > 0 else 1)
+_units_col = next((c for c in ["Units Sold", "units_sold", "Units", "Quantity", "quantity"] if c in sales_data.columns), None)
+_sales_col = next((c for c in ["Total Sales", "total_sales", "Sales", "Revenue", "revenue"] if c in sales_data.columns), None)
+avg_daily_units_base = float(sales_data[_units_col].mean()) if _units_col else 100.0
+_total_units = float(sales_data[_units_col].sum()) if _units_col else 0
+_total_sales = float(sales_data[_sales_col].sum()) if _sales_col else 0
+avg_price = (_total_sales / _total_units) if _total_units > 0 and _total_sales > 0 else 1.0
 
 fc["Units_Base"]     = fc["Forecast_Base"] / avg_price
 fc["Units_Adjusted"] = fc["Forecast_Adjusted"] / avg_price

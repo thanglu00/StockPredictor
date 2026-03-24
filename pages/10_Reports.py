@@ -62,14 +62,17 @@ if has_data:
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Số dòng", f"{len(df):,}")
     c2.metric("Số cột", df.shape[1])
-    total_sales = df["Total Sales"].sum() if "Total Sales" in df.columns else 0
+    _sales_col = next((c for c in ["Total Sales", "total_sales", "Sales", "Revenue", "revenue"] if c in df.columns), None)
+    _prod_col  = next((c for c in ["Product", "product", "SKU", "sku", "Item"] if c in df.columns), None)
+    _date_col  = next((c for c in ["Invoice Date", "invoice_date", "Date", "date", "Order Date"] if c in df.columns), None)
+    total_sales = df[_sales_col].sum() if _sales_col else 0
     c3.metric("Tổng doanh số", f"${total_sales:,.0f}")
-    n_sku = df["Product"].nunique() if "Product" in df.columns else 0
+    n_sku = df[_prod_col].nunique() if _prod_col else 0
     c4.metric("Số SKU", n_sku)
 
-    if "Invoice Date" in df.columns:
-        d_min = pd.to_datetime(df["Invoice Date"]).min().strftime("%d/%m/%Y")
-        d_max = pd.to_datetime(df["Invoice Date"]).max().strftime("%d/%m/%Y")
+    if _date_col:
+        d_min = pd.to_datetime(df[_date_col]).min().strftime("%d/%m/%Y")
+        d_max = pd.to_datetime(df[_date_col]).max().strftime("%d/%m/%Y")
         st.caption(f"Khoảng thời gian dữ liệu: **{d_min}** → **{d_max}**")
 
     report_lines.append(section("2. DỮ LIỆU"))

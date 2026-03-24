@@ -421,7 +421,7 @@ if st.button("▶️ Bắt đầu Train Pipeline", type="primary"):
             }
 
             progress_bar.progress(100, "Hoàn tất!")
-            audit(st.session_state.wms_user['username'], 'train_model',
+            audit('train_model',
                   f'Trained {version} — {forecaster.cls_algorithm} + {forecaster.reg_algorithm}')
             st.success(f"✅ Pipeline trained & saved as **{version}**!")
 
@@ -571,7 +571,7 @@ if "promo_forecaster" in st.session_state:
                     forecast_df = fc.forecast_future(df_src, horizon_days=forecast_days)
                     st.session_state.forecasts = forecast_df
 
-                    audit(st.session_state.wms_user['username'], 'generate_forecast',
+                    audit('generate_forecast',
                           f'{forecast_days} days, version {st.session_state.get("active_model_version","?")}')
                     st.success(f"✅ Đã dự báo {forecast_days} ngày!")
                 except Exception as e:

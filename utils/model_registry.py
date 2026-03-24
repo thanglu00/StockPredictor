@@ -1,6 +1,7 @@
 import os
 import json
 import joblib
+import hashlib
 import pandas as pd
 import numpy as np
 from datetime import datetime
@@ -184,6 +185,89 @@ def load_model(version: str) -> dict:
     return payload
 
 
+# ── Training-data snapshot ─────────────────────────────────────────────────
+
+def _snapshot_path(version: str) -> str:
+    return os.path.join(REGISTRY_DIR, f"snapshot_{version}.parquet")
+
+
+def save_training_snapshot(version: str, df: pd.DataFrame) -> None:
+    """
+    Persist a compressed parquet snapshot of the training DataFrame
+    alongside the model file for future incremental retraining.
+    """
+    _ensure_dirs()
+    df.to_parquet(_snapshot_path(version), compression="gzip", index=False)
+
+
+def load_training_snapshot(version: str) -> pd.DataFrame | None:
+    """
+    Load the training-data snapshot for a given model version.
+    Returns None if no snapshot exists.
+    """
+    path = _snapshot_path(version)
+    if not os.path.exists(path):
+        return None
+    return pd.read_parquet(path)
+
+
+def has_training_snapshot(version: str) -> bool:
+    return os.path.exists(_snapshot_path(version))
+
+
+# ── Data fingerprint ───────────────────────────────────────────────────────
+
+def compute_data_fingerprint(df: pd.DataFrame) -> dict:
+    """
+    Compute a lightweight fingerprint for a DataFrame to detect data changes.
+    Fingerprint keys: n_rows, date_min, date_max, data_hash
+    """
+    n_rows = len(df)
+    date_min = date_max = ""
+    date_col = next((c for c in ["date", "invoice_date", "Invoice Date"] if c in df.columns), None)
+    if date_col:
+        dates = pd.to_datetime(df[date_col], errors="coerce").dropna()
+        if not dates.empty:
+            date_min = str(dates.min().date())
+            date_max = str(dates.max().date())
+
+    # Cheap hash: n_rows + sorted unique dates (first 500)
+    hash_src = f"{n_rows}|{date_min}|{date_max}"
+    if date_col and date_min:
+        sample_dates = sorted(dates.dt.date.astype(str).unique())[:500]
+        hash_src += "|" + ",".join(sample_dates)
+    data_hash = hashlib.md5(hash_src.encode()).hexdigest()[:12]
+
+    return {
+        "n_rows": n_rows,
+        "date_min": date_min,
+        "date_max": date_max,
+        "data_hash": data_hash,
+    }
+
+
+def compare_fingerprints(fp_model: dict, fp_new: dict) -> dict:
+    """
+    Compare two fingerprints and return a dict describing the differences.
+    Returns: {is_same, rows_delta, new_date_min, new_date_max, has_new_dates}
+    """
+    rows_delta = fp_new.get("n_rows", 0) - fp_model.get("n_rows", 0)
+    is_same = fp_model.get("data_hash") == fp_new.get("data_hash")
+
+    # Check for genuinely new date range
+    new_date_max = fp_new.get("date_max", "")
+    model_date_max = fp_model.get("date_max", "")
+    has_new_dates = bool(new_date_max and model_date_max and new_date_max > model_date_max)
+
+    return {
+        "is_same": is_same,
+        "rows_delta": rows_delta,
+        "model_date_range": f"{fp_model.get('date_min','')} → {fp_model.get('date_max','')}",
+        "new_date_range": f"{fp_new.get('date_min','')} → {fp_new.get('date_max','')}",
+        "has_new_dates": has_new_dates,
+    }
+
+
 def list_models() -> list:
     """Return list of all model metadata entries, newest first."""
     registry = _load_registry()
@@ -212,7 +296,7 @@ def set_active_version(version: str):
 
 
 def delete_model(version: str):
-    """Delete a model version from disk and registry."""
+    """Delete a model version from disk and registry (including snapshot if present)."""
     registry = _load_registry()
     entry = next((m for m in registry["models"] if m["version"] == version), None)
     if entry is None:
@@ -221,6 +305,11 @@ def delete_model(version: str):
     model_path = entry["model_path"]
     if os.path.exists(model_path):
         os.remove(model_path)
+
+    # Delete training snapshot if it exists
+    snap = _snapshot_path(version)
+    if os.path.exists(snap):
+        os.remove(snap)
 
     registry["models"] = [m for m in registry["models"] if m["version"] != version]
 

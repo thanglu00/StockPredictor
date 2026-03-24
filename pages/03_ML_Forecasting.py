@@ -452,6 +452,16 @@ if is_admin:
     st.markdown("---")
     st.header("⚙️ Bước 2: Cấu hình Pipeline")
 
+    # Show merge status banner if data was merged on Data Upload page
+    if st.session_state.get("_data_is_merged"):
+        _mi = st.session_state.get("_merge_info", {})
+        st.success(
+            f"🔀 **Data đã gộp sẵn sàng để train:** "
+            f"{_mi.get('snapshot_rows',0):,} rows (snapshot {_mi.get('from_version','')}) "
+            f"+ {_mi.get('new_rows',0):,} rows (mới) = **{_mi.get('merged_rows',0):,} rows tổng**. "
+            "Model mới sẽ học từ toàn bộ data gộp này."
+        )
+
     st.warning(
         "⚠️ **Lưu ý khi deploy:** Web training tốn tài nguyên server. "
         "Khuyến nghị train tại local / notebook rồi upload model qua phần **Admin: Upload** ở trên.",
@@ -616,6 +626,9 @@ if is_admin:
 
                 progress_bar.progress(90, "Lưu model vào registry...")
 
+                # Compute data fingerprint for staleness detection
+                _fp = model_registry.compute_data_fingerprint(df_train)
+                _merge_info = st.session_state.get("_merge_info", {})
                 _date_range = date_range if 'date_range' in dir() else "N/A"
                 data_info = {
                     "n_rows": int(len(df_train)),
@@ -624,6 +637,14 @@ if is_admin:
                     "date_range": _date_range,
                     "data_source": data_source,
                     "approach": "Two-stage promotional forecasting",
+                    # Fingerprint fields (used for staleness detection)
+                    "data_hash": _fp["data_hash"],
+                    "date_min": _fp["date_min"],
+                    "date_max": _fp["date_max"],
+                    # Merge info (if data was merged before training)
+                    "merged_from": _merge_info.get("from_version", ""),
+                    "snapshot_rows": _merge_info.get("snapshot_rows", 0),
+                    "new_rows": _merge_info.get("new_rows", 0),
                 }
 
                 version = model_registry.save_model(
@@ -639,6 +660,13 @@ if is_admin:
                     training_source="web_train",
                 )
 
+                # Save training data snapshot for future incremental retraining
+                progress_bar.progress(95, "Lưu training data snapshot...")
+                try:
+                    model_registry.save_training_snapshot(version, df_train)
+                except Exception:
+                    pass  # Non-critical; proceed even if snapshot fails
+
                 st.session_state.promo_forecaster = forecaster
                 st.session_state.ml_model = forecaster.reg_model
                 st.session_state.cls_model = forecaster.cls_model
@@ -647,6 +675,10 @@ if is_admin:
                 st.session_state.model_metrics = combined_metrics
                 st.session_state.active_model_version = version
                 st.session_state.sku_level_data = df_train
+                # Clear merge state since it's now baked into the new model
+                for _k in ["_data_is_merged", "_merge_info", "_retrain_mode",
+                           "_active_ver_for_merge"]:
+                    st.session_state.pop(_k, None)
 
                 st.session_state._tune_data = {
                     'X_tr': X_tr, 'y_cls_tr': y_cls_tr, 'y_reg_tr': y_reg_tr,
@@ -673,8 +705,13 @@ if is_admin:
                 progress_bar.progress(100, "Hoàn tất!")
                 audit('train_model',
                       f'Trained {version} — {forecaster.cls_algorithm} + {forecaster.reg_algorithm}')
-                st.success(f"✅ Pipeline trained & saved as **{version}**! "
-                           "Dùng nút Export ở trên để tải về và chia sẻ model này.")
+
+                _snap_saved = model_registry.has_training_snapshot(version)
+                st.success(
+                    f"✅ Pipeline trained & saved as **{version}**! "
+                    + ("Snapshot data đã lưu → có thể gộp khi có data mới. " if _snap_saved else "")
+                    + "Dùng nút Export ở trên để tải về model."
+                )
 
             except Exception as e:
                 st.error(f"❌ Lỗi training: {str(e)}")

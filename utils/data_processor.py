@@ -285,6 +285,60 @@ class DataProcessor:
             "Women's Apparel": list(women_apparel_set),
         }
 
+        total_mapped = sum(len(v) for v in group_mapping.values())
+
+        # --- Fallback: use name/category column when breadcrumbs produce nothing ---
+        if total_mapped == 0 and name_col:
+            self.log_step("Breadcrumb mapping empty — falling back to name-based classification")
+            names_lower = df[name_col].str.lower().fillna('')
+
+            def _match(gender_kws, type_kws):
+                g_mask = names_lower.str.contains('|'.join(gender_kws), na=False)
+                t_mask = names_lower.str.contains('|'.join(type_kws), na=False)
+                return set(df[g_mask & t_mask][sku_col].unique())
+
+            m_set  = _match(['men', 'male', "men's"],  ['.*'])  # broad men
+            w_set  = _match(['women', 'female', "women's"], ['.*'])  # broad women
+            both   = m_set & w_set
+
+            men_shoe_f  = _match(['men', 'male'],  ['shoe', 'sneaker', 'boost', 'run', 'trainer', 'foot', 'ultra']) - w_set
+            men_app_f   = _match(['men', 'male'],  ['shirt', 'short', 'pant', 'jacket', 'hoodie', 'tee', 'apparel', 'wear', 'track']) - w_set
+            wom_shoe_f  = _match(['women', 'female'], ['shoe', 'sneaker', 'boost', 'run', 'trainer', 'foot', 'ultra']) - m_set
+            wom_app_f   = _match(['women', 'female'], ['shirt', 'short', 'pant', 'jacket', 'hoodie', 'tee', 'apparel', 'wear', 'track']) - m_set
+
+            # Athletic vs street split for footwear
+            ath_kws = ['run', 'training', 'boost', 'ultra', 'athletic']
+            men_ath_f = set(df[df[sku_col].isin(men_shoe_f) &
+                               names_lower.str.contains('|'.join(ath_kws), na=False)][sku_col])
+            men_str_f = men_shoe_f - men_ath_f
+            wom_ath_f = set(df[df[sku_col].isin(wom_shoe_f) &
+                               names_lower.str.contains('|'.join(ath_kws), na=False)][sku_col])
+            wom_str_f = wom_shoe_f - wom_ath_f
+
+            # If still all empty, distribute all SKUs equally across 6 groups
+            fallback_total = sum(len(s) for s in [men_str_f, men_ath_f, men_app_f, wom_str_f, wom_ath_f, wom_app_f])
+            if fallback_total == 0:
+                all_skus = list(df[sku_col].unique())
+                n = len(all_skus)
+                chunk = max(1, n // 6)
+                groups = [all_skus[i:i+chunk] for i in range(0, n, chunk)]
+                while len(groups) < 6:
+                    groups.append([])
+                men_str_f, men_ath_f, wom_str_f, wom_ath_f, men_app_f, wom_app_f = (
+                    set(groups[0]), set(groups[1]), set(groups[2]),
+                    set(groups[3]), set(groups[4]), set(groups[5])
+                )
+                self.log_step("All fallbacks empty — distributed SKUs equally across 6 groups")
+
+            group_mapping = {
+                "Men's Street Footwear":   list(men_str_f),
+                "Men's Athletic Footwear": list(men_ath_f),
+                "Women's Street Footwear": list(wom_str_f),
+                "Women's Athletic Footwear": list(wom_ath_f),
+                "Men's Apparel":           list(men_app_f),
+                "Women's Apparel":         list(wom_app_f),
+            }
+
         self.log_step(f"Group mapping built: {sum(len(v) for v in group_mapping.values())} total SKUs")
         return group_mapping
 
@@ -354,43 +408,57 @@ class DataProcessor:
             weight_col = 'weight_eq'
             logs.append("ℹ️ Không có cột weight → phân phối đều")
 
-        # --- Explode ---
+        # --- Explode (vectorised — no nested Python loops) ---
         logs.append(f"💥 Đang explode {len(sd):,} giao dịch → SKU records...")
-        rows = []
-        unmatched = 0
 
-        for idx, row in sd.iterrows():
-            group_name = row['name']
-            sku_list = group_mapping.get(group_name, [])
+        # Build sku_map DataFrame: [group_name, sku_id, weight]
+        sku_map_rows = []
+        for group_name, sku_list in group_mapping.items():
             if not sku_list:
-                unmatched += 1
                 continue
-
-            w_df = sku_weight[sku_weight[sku_col].isin(sku_list)].copy()
-            total_w = w_df[weight_col].sum()
+            w_sub = sku_weight[sku_weight[sku_col].isin(sku_list)].copy()
+            if w_sub.empty:
+                continue
+            total_w = w_sub[weight_col].sum()
             if total_w == 0:
-                total_w = len(sku_list)
-                w_df[weight_col] = 1
+                w_sub = w_sub.copy()
+                w_sub[weight_col] = 1
+                total_w = len(w_sub)
+            w_sub['_norm_weight'] = w_sub[weight_col] / total_w
+            w_sub['_group_name'] = group_name
+            w_sub = w_sub.rename(columns={sku_col: 'sku_id'})
+            sku_map_rows.append(w_sub[['_group_name', 'sku_id', '_norm_weight']])
 
-            for _, w_row in w_df.iterrows():
-                w = w_row[weight_col]
-                new_row = row.to_dict()
-                new_row['sku_id'] = w_row[sku_col]
-                new_row['units_sold'] = row['units_sold'] * (w / total_w)
-                rows.append(new_row)
+        if not sku_map_rows:
+            logs.append("❌ Không tạo được SKU mapping. Kiểm tra cột breadcrumbs/category trong product metadata.")
+            return None, group_mapping, logs
 
-            # Memory guard
-            if len(rows) >= max_rows:
-                logs.append(f"⚠️ Đã đạt giới hạn {max_rows:,} records — dừng explosion sớm.")
-                break
+        sku_map_df = pd.concat(sku_map_rows, ignore_index=True)
 
-        if len(rows) == 0:
+        # Add row index to sd to preserve identity during merge
+        sd = sd.reset_index(drop=True)
+        sd['_row_id'] = sd.index
+
+        # Merge sales rows with sku_map on group name
+        merged = sd.merge(sku_map_df, left_on='name', right_on='_group_name', how='inner')
+        unmatched = len(sd) - merged['_row_id'].nunique()
+
+        if merged.empty:
             logs.append("❌ Không tạo được row nào. Group names trong sales data có thể không khớp.")
             logs.append(f"  Unique groups in sales: {list(sd['name'].unique()[:5])}")
             logs.append(f"  Available in mapping: {list(group_mapping.keys())}")
             return None, group_mapping, logs
 
-        exploded_df = pd.DataFrame(rows)
+        # Scale units_sold by normalised weight
+        merged['units_sold'] = merged['units_sold'] * merged['_norm_weight']
+        merged = merged.drop(columns=['_group_name', '_norm_weight', '_row_id'])
+
+        # Memory guard — sample if too large
+        if len(merged) > max_rows:
+            logs.append(f"⚠️ Đã đạt giới hạn {max_rows:,} records — sample ngẫu nhiên.")
+            merged = merged.sample(n=max_rows, random_state=42).reset_index(drop=True)
+
+        exploded_df = merged
 
         # Verify volume preservation
         orig_total = sd['units_sold'].sum()

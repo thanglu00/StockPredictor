@@ -109,48 +109,82 @@ with col2:
 # Data processing section
 if st.session_state.sales_data is not None and st.session_state.product_metadata is not None:
     st.markdown("---")
-    st.header("2. Data Integration & Processing")
-    
-    if st.button("🔄 Process & Integrate Data", type="primary"):
-        with st.spinner("Processing data..."):
+    st.header("2. Phân rã SKU & Tích hợp dữ liệu")
+
+    st.info(
+        "Bước này sẽ:\n"
+        "1. Phân rã các nhóm sản phẩm (6 category groups) thành từng SKU riêng lẻ.\n"
+        "2. Phân bổ doanh số theo trọng số (reviews_count) của từng SKU.\n"
+        "3. Tạo các đặc trưng cần thiết cho mô hình ML."
+    )
+
+    if st.button("🔄 Phân rã SKU & Xử lý dữ liệu", type="primary"):
+        with st.spinner("Đang phân rã SKU — có thể mất 30-60 giây..."):
             try:
-                # Process the data
-                processed_data = data_processor.integrate_data(
-                    st.session_state.sales_data, 
-                    st.session_state.product_metadata
+                sales_raw = st.session_state.sales_data
+                meta_raw  = st.session_state.product_metadata
+
+                # Step 1: SKU explosion
+                exploded_df, group_mapping, logs = data_processor.explode_to_sku_level(
+                    sales_raw, meta_raw
                 )
-                
-                st.success("✅ Data processing completed successfully!")
-                
-                # Display processing results
-                col1, col2 = st.columns(2)
-                
-                with col1:
-                    st.write("**Integration Results:**")
-                    st.write(f"- Matched records: {len(processed_data)}")
-                    st.write(f"- Features created: {len(processed_data.columns)}")
-                    st.write(f"- Data completeness: {((processed_data.notnull().sum().sum()) / (len(processed_data) * len(processed_data.columns)) * 100):.1f}%")
-                
-                with col2:
-                    st.write("**Data Quality Metrics:**")
-                    numeric_cols = processed_data.select_dtypes(include=[np.number]).columns
-                    if len(numeric_cols) > 0:
-                        st.write(f"- Numeric columns: {len(numeric_cols)}")
-                        st.write(f"- Categorical columns: {len(processed_data.columns) - len(numeric_cols)}")
-                        st.write(f"- Average correlation: {processed_data[numeric_cols].corr().mean().mean():.3f}")
-                
-                # Store processed data
-                st.session_state.processed_data = processed_data
-                
-                # Display sample of processed data
-                st.write("**Processed Data Sample:**")
-                st.dataframe(processed_data.head(10), use_container_width=True)
-                
+
+                # Show explosion logs
+                with st.expander("📋 Log phân rã SKU", expanded=True):
+                    for msg in logs:
+                        st.write(msg)
+
+                if exploded_df is None or exploded_df.empty:
+                    st.error(
+                        "❌ Phân rã SKU thất bại. Có thể do:\n"
+                        "- Tên nhóm sản phẩm trong file bán hàng không khớp với mapping.\n"
+                        "  Các tên hợp lệ: Men's Street Footwear, Men's Athletic Footwear, "
+                        "Women's Street Footwear, Women's Athletic Footwear, Men's Apparel, Women's Apparel\n"
+                        "- Cột 'breadcrumbs' không tồn tại trong file product metadata.\n"
+                        "- Không có SKU nào thuộc về các danh mục trên."
+                    )
+                    # Fallback: show group mapping diagnostic
+                    if group_mapping:
+                        diag = {k: len(v) for k, v in group_mapping.items()}
+                        st.write("**SKU count per group:**", diag)
+                else:
+                    # Step 2: Feature engineering
+                    sku_level_data = data_processor.engineer_sku_features(
+                        exploded_df, sku_df=meta_raw, group_mapping=group_mapping
+                    )
+
+                    # Store
+                    st.session_state.sku_level_data = sku_level_data
+                    st.session_state.processed_data = sku_level_data
+                    st.session_state.group_mapping   = group_mapping
+
+                    st.success(
+                        f"✅ Hoàn tất! **{len(sku_level_data):,}** SKU records từ "
+                        f"**{len(sales_raw):,}** giao dịch gốc."
+                    )
+
+                    # KPIs
+                    c1, c2, c3, c4 = st.columns(4)
+                    c1.metric("Tổng records", f"{len(sku_level_data):,}")
+                    c2.metric("Số cột", sku_level_data.shape[1])
+                    c3.metric("Số SKU duy nhất",
+                              sku_level_data['sku_id'].nunique()
+                              if 'sku_id' in sku_level_data.columns else "N/A")
+                    promo_rate = sku_level_data['is_promotional'].mean() if 'is_promotional' in sku_level_data.columns else 0
+                    c4.metric("Tỷ lệ promotional", f"{promo_rate:.1%}")
+
+                    st.write("**Preview (10 dòng đầu):**")
+                    st.dataframe(sku_level_data.head(10), use_container_width=True)
+
+                    audit("SKU_BREAK", f"Exploded {len(sales_raw):,} → {len(sku_level_data):,} records")
+
             except Exception as e:
-                st.error(f"Error processing data: {str(e)}")
+                st.error(f"❌ Lỗi xử lý dữ liệu: {str(e)}")
+                import traceback
+                st.code(traceback.format_exc())
 
 # Data validation section
-if 'processed_data' in st.session_state:
+if st.session_state.get('sku_level_data') is not None:
     st.markdown("---")
     st.header("3. Data Validation")
     
@@ -158,7 +192,7 @@ if 'processed_data' in st.session_state:
     
     with col1:
         st.subheader("📋 Column Information")
-        processed_data = st.session_state.processed_data
+        processed_data = st.session_state.sku_level_data
         
         col_info = []
         for col in processed_data.columns:
@@ -188,47 +222,43 @@ if 'processed_data' in st.session_state:
                 st.write(f"- {col}: {unique_count} unique values")
 
 # Export section
-if 'processed_data' in st.session_state:
+if st.session_state.get('sku_level_data') is not None:
     st.markdown("---")
     st.header("4. Export Processed Data")
     
     col1, col2 = st.columns(2)
     
+    _export_df = st.session_state.sku_level_data
+
     with col1:
-        if st.button("📥 Download Processed Data (CSV)"):
-            csv = st.session_state.processed_data.to_csv(index=False)
-            st.download_button(
-                label="Download CSV",
-                data=csv,
-                file_name="processed_warehouse_data.csv",
-                mime="text/csv"
-            )
+        csv = _export_df.to_csv(index=False)
+        st.download_button(
+            label="📥 Download SKU Data (CSV)",
+            data=csv,
+            file_name="sku_level_data.csv",
+            mime="text/csv"
+        )
     
     with col2:
-        if st.button("📥 Download Data Summary Report"):
-            # Create a summary report
-            report = []
-            report.append("WAREHOUSE DATA PROCESSING REPORT")
-            report.append("=" * 40)
-            report.append(f"Processing Date: {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M:%S')}")
-            report.append(f"Total Records: {len(st.session_state.processed_data)}")
-            report.append(f"Total Features: {len(st.session_state.processed_data.columns)}")
-            report.append("")
-            report.append("COLUMN SUMMARY:")
-            report.append("-" * 20)
-            
-            for col in st.session_state.processed_data.columns:
-                null_pct = st.session_state.processed_data[col].isnull().sum() / len(st.session_state.processed_data) * 100
-                report.append(f"{col}: {str(st.session_state.processed_data[col].dtype)} ({null_pct:.1f}% null)")
-            
-            report_text = "\n".join(report)
-            
-            st.download_button(
-                label="Download Report",
-                data=report_text,
-                file_name="data_processing_report.txt",
-                mime="text/plain"
-            )
+        report = []
+        report.append("WAREHOUSE DATA PROCESSING REPORT")
+        report.append("=" * 40)
+        report.append(f"Processing Date: {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        report.append(f"Total Records: {len(_export_df)}")
+        report.append(f"Total Features: {len(_export_df.columns)}")
+        report.append("")
+        report.append("COLUMN SUMMARY:")
+        report.append("-" * 20)
+        for col in _export_df.columns:
+            null_pct = _export_df[col].isnull().sum() / len(_export_df) * 100
+            report.append(f"{col}: {str(_export_df[col].dtype)} ({null_pct:.1f}% null)")
+        report_text = "\n".join(report)
+        st.download_button(
+            label="📥 Download Data Summary Report",
+            data=report_text,
+            file_name="sku_data_report.txt",
+            mime="text/plain"
+        )
 
 # Status summary
 st.sidebar.markdown("---")

@@ -30,6 +30,25 @@ st.markdown(
     "**Stage 2** dự báo số lượng SKU trong kỳ khuyến mãi."
 )
 
+# ── Helper: load snapshot into session so forecast works without data upload ──
+def _load_snapshot_to_session(version: str) -> bool:
+    """
+    Try to load the training-data snapshot for *version* into session state.
+    Returns True if snapshot was loaded, False otherwise.
+    Skips if sku_level_data already present (user's own upload takes priority).
+    """
+    if st.session_state.get("sku_level_data") is not None:
+        return False  # user's uploaded data takes priority
+    snap = model_registry.load_training_snapshot(version)
+    if snap is not None and len(snap) > 0:
+        st.session_state["_model_snapshot_df"]       = snap
+        st.session_state["_snapshot_loaded_version"] = version
+        return True
+    st.session_state.pop("_model_snapshot_df", None)
+    st.session_state.pop("_snapshot_loaded_version", None)
+    return False
+
+
 # ── Auto-load active model ─────────────────────────────────────────────────
 active_version = model_registry.get_active_version()
 if active_version and "promo_forecaster" not in st.session_state:
@@ -45,8 +64,11 @@ if active_version and "promo_forecaster" not in st.session_state:
             src = payload["metadata"].get("training_source", "")
             src_label = {"admin_upload": "Admin Upload", "web_train": "Web Training",
                          "web_tune": "Web Tune"}.get(src, src)
-            st.info(f"ℹ️ Đã tải model **{active_version}** từ registry"
-                    + (f" ({src_label})" if src_label else "") + ".")
+            _snap_ok = _load_snapshot_to_session(active_version)
+            _snap_note = "  |  📦 Snapshot data: ✅ sẵn sàng" if _snap_ok else "  |  📦 Snapshot: không có (upload data để dự báo)"
+            st.info(f"ℹ️ Đã tải model **{active_version}**"
+                    + (f" ({src_label})" if src_label else "")
+                    + _snap_note)
     except Exception:
         pass
 
@@ -134,8 +156,11 @@ if _all_versions:
                         st.session_state.pop("forecasts", None)
                         st.session_state.pop("train_predictions", None)
                         st.session_state.pop("_tune_data", None)
+                        # Auto-load snapshot so forecast works without data upload
+                        _snap_ok = _load_snapshot_to_session(_selected_ver)
                         audit("switch_model_version", f"Loaded {_selected_ver} for forecasting")
-                        st.success(f"✅ Đã load **{_selected_ver}**! Kéo xuống Bước 6 để chạy dự báo.")
+                        _snap_msg = " | 📦 Snapshot data đã sẵn sàng — có thể forecast ngay!" if _snap_ok else " | ⚠️ Không có snapshot — cần upload data."
+                        st.success(f"✅ Đã load **{_selected_ver}**!{_snap_msg}")
                         st.rerun()
                 except Exception as _e:
                     st.error(f"❌ Không thể load version: {_e}")
@@ -250,6 +275,7 @@ if is_admin:
                         st.session_state.feature_names = fc_up.feature_cols
                         st.session_state.active_model_version = version
                         st.session_state.model_metrics = payload["metadata"].get("metrics", {})
+                        _load_snapshot_to_session(version)
                         audit("upload_model", f"Uploaded model {version}")
                         st.success(f"✅ Đã đăng ký **{version}** — model sẵn sàng cho tất cả người dùng!")
                         st.rerun()
@@ -1001,15 +1027,31 @@ if "promo_forecaster" in st.session_state:
 
     with col_f1:
         fc_horizon = st.number_input("Số ngày dự báo", 7, 365, forecast_days, key="forecast_horizon_input")
+        # Show which data source will be used
+        _has_upload  = st.session_state.get("sku_level_data") is not None
+        _has_snap    = st.session_state.get("_model_snapshot_df") is not None
+        _snap_ver    = st.session_state.get("_snapshot_loaded_version", "")
+        if _has_upload:
+            st.caption("📂 Dữ liệu: **Data bạn upload** (ưu tiên)")
+        elif _has_snap:
+            snap_rows = len(st.session_state["_model_snapshot_df"])
+            st.caption(f"📦 Dữ liệu: **Snapshot từ model {_snap_ver}** ({snap_rows:,} rows) — không cần upload")
+        else:
+            st.caption("⚠️ Chưa có dữ liệu — cần upload hoặc chọn model có snapshot")
+
         if st.button("📈 Generate Forecast", type="primary"):
             with st.spinner(f"Đang dự báo {fc_horizon} ngày tới..."):
                 try:
                     fc = st.session_state.promo_forecaster
-                    df_src = st.session_state.get('sku_level_data') or train_data
+                    df_src = (
+                        st.session_state.get('sku_level_data')
+                        or st.session_state.get('_model_snapshot_df')
+                        or train_data
+                    )
 
                     if df_src is None:
                         st.error("❌ Không có dữ liệu lịch sử để làm cơ sở dự báo. "
-                                 "Vui lòng upload dữ liệu tại trang Data Upload.")
+                                 "Vui lòng chọn model đã train (có snapshot) hoặc upload dữ liệu tại trang Data Upload.")
                         st.stop()
 
                     forecast_df = fc.forecast_future(df_src, horizon_days=int(fc_horizon))

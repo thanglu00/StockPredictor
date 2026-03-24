@@ -341,5 +341,12 @@
     "role": "admin",
     "action": "train_model",
     "detail": "Trained v11_20260324_044542 \u2014 Gradient Boosting + Extra Trees"
+  },
+  {
+    "timestamp": "2026-03-24T07:27:24",
+    "username": "admin",
+    "role": "admin",
+    "action": "LOGIN",
+    "detail": "\u0110\u0103ng nh\u1eadp th\u00e0nh c\u00f4ng"
   }
 ]

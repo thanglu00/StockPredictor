@@ -52,6 +52,142 @@ if active_version and "promo_forecaster" not in st.session_state:
 
 dp = DataProcessor()
 
+# =============================================================================
+# MODEL VERSION SELECTOR — visible to all authorized roles
+# =============================================================================
+_all_versions = model_registry.list_models()   # newest first
+
+if _all_versions:
+    st.markdown("---")
+    st.header("📋 Chọn Model Version")
+
+    _src_icon = {"admin_upload": "🔼", "web_train": "🖥️", "web_tune": "🎯"}
+    _cur_ver   = st.session_state.get("active_model_version", "")
+
+    # Build display labels for the selectbox
+    _ver_labels = {}
+    for _m in _all_versions:
+        _v   = _m["version"]
+        _src = _src_icon.get(_m.get("training_source", ""), "")
+        _f1  = _m.get("metrics", {}).get("cls_f1", 0)
+        _r2  = _m.get("metrics", {}).get("test_r2", 0)
+        _mt  = _m.get("model_type", "—")
+        _active_tag = " ✅ (đang dùng)" if _v == _cur_ver else ""
+        _ver_labels[_v] = f"{_src} {_v}{_active_tag}  |  {_mt}  |  F1={_f1:.3f}  R²={_r2:.3f}"
+
+    _default_idx = 0
+    if _cur_ver and _cur_ver in list(_ver_labels.keys()):
+        _default_idx = list(_ver_labels.keys()).index(_cur_ver)
+
+    _selected_ver = st.selectbox(
+        "Chọn version muốn dùng:",
+        options=list(_ver_labels.keys()),
+        format_func=lambda v: _ver_labels[v],
+        index=_default_idx,
+        key="version_selector",
+    )
+
+    # Detail card for selected version
+    _sel_meta = next((m for m in _all_versions if m["version"] == _selected_ver), {})
+    if _sel_meta:
+        _sm = _sel_meta.get("metrics", {})
+        _sd = _sel_meta.get("data_info", {})
+        col_d1, col_d2, col_d3, col_d4, col_d5 = st.columns(5)
+        with col_d1:
+            st.metric("F1 (cls)", f"{_sm.get('cls_f1', 0):.4f}")
+        with col_d2:
+            st.metric("R² (reg)", f"{_sm.get('test_r2', 0):.4f}")
+        with col_d3:
+            st.metric("MAE", f"{_sm.get('test_mae', 0):.2f}")
+        with col_d4:
+            st.metric("MAPE", f"{_sm.get('reg_mape', 0):.2f}%")
+        with col_d5:
+            _ts = _sel_meta.get("trained_at", "")[:10]
+            st.metric("Ngày lưu", _ts)
+        _notes_txt = _sel_meta.get("notes", "")
+        if _notes_txt:
+            st.caption(f"📝 Ghi chú: {_notes_txt}")
+
+    col_load, col_set_active = st.columns([1, 1])
+    with col_load:
+        _already_loaded = _selected_ver == _cur_ver
+        if st.button(
+            "✅ Đang dùng" if _already_loaded else "🔄 Load version này để dự báo",
+            disabled=_already_loaded,
+            type="primary" if not _already_loaded else "secondary",
+        ):
+            with st.spinner(f"Đang load {_selected_ver}..."):
+                try:
+                    _payload = model_registry.load_model(_selected_ver)
+                    if "promo_forecaster" not in _payload:
+                        st.error("❌ Version này không chứa PromoForecaster — không thể dùng để dự báo.")
+                    else:
+                        _fc = _payload["promo_forecaster"]
+                        st.session_state.promo_forecaster = _fc
+                        st.session_state.ml_model         = _fc.reg_model
+                        st.session_state.cls_model        = _fc.cls_model
+                        st.session_state.scaler           = _fc.reg_scaler
+                        st.session_state.feature_names    = _fc.feature_cols
+                        st.session_state.active_model_version = _selected_ver
+                        st.session_state.model_metrics    = _payload["metadata"].get("metrics", {})
+                        # Clear old forecasts so user re-runs with new model
+                        st.session_state.pop("forecasts", None)
+                        st.session_state.pop("train_predictions", None)
+                        st.session_state.pop("_tune_data", None)
+                        audit("switch_model_version", f"Loaded {_selected_ver} for forecasting")
+                        st.success(f"✅ Đã load **{_selected_ver}**! Kéo xuống Bước 6 để chạy dự báo.")
+                        st.rerun()
+                except Exception as _e:
+                    st.error(f"❌ Không thể load version: {_e}")
+
+    with col_set_active:
+        if is_admin and _selected_ver != model_registry.get_active_version():
+            if st.button("📌 Đặt làm Active mặc định (Admin)", help="Version này sẽ tự load cho mọi user khi vào trang."):
+                try:
+                    model_registry.set_active_version(_selected_ver)
+                    st.success(f"✅ **{_selected_ver}** đã được đặt làm active mặc định.")
+                    st.rerun()
+                except Exception as _e:
+                    st.error(f"❌ {_e}")
+
+    # Version history table (collapsible)
+    with st.expander("📊 Xem toàn bộ lịch sử version", expanded=False):
+        _hist_df = model_registry.get_metrics_history()
+        if not _hist_df.empty:
+            # Highlight active version
+            def _highlight_active(row):
+                if row.get("Version") == _cur_ver:
+                    return ["background-color: #d4edda"] * len(row)
+                return [""] * len(row)
+            st.dataframe(
+                _hist_df.style.apply(_highlight_active, axis=1),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+            if is_admin:
+                st.caption("Admin: Xóa version không cần thiết để giải phóng dung lượng.")
+                _del_ver = st.selectbox(
+                    "Chọn version để xóa:",
+                    options=[m["version"] for m in _all_versions
+                             if m["version"] != model_registry.get_active_version()],
+                    key="delete_version_selector",
+                ) if len(_all_versions) > 1 else None
+
+                if _del_ver and st.button("🗑️ Xóa version đã chọn", type="secondary"):
+                    try:
+                        model_registry.delete_model(_del_ver)
+                        st.success(f"✅ Đã xóa **{_del_ver}**.")
+                        st.rerun()
+                    except Exception as _e:
+                        st.error(f"❌ {_e}")
+        else:
+            st.info("Chưa có version nào trong registry.")
+else:
+    st.info("ℹ️ Chưa có model version nào được lưu. "
+            + ("Upload hoặc train model để bắt đầu." if is_admin
+               else "Liên hệ Admin để upload model."))
+
 # Defaults used by Step 6 / sidebar for non-admin paths
 forecast_days = 30
 has_sku_data = "sku_level_data" in st.session_state and st.session_state.sku_level_data is not None
@@ -913,6 +1049,54 @@ if "promo_forecaster" in st.session_state:
         )
 
 # ── Sidebar ────────────────────────────────────────────────────────────────
+# Quick version switcher
+_sb_versions = model_registry.list_models()
+if _sb_versions:
+    st.sidebar.markdown("---")
+    st.sidebar.subheader("🔄 Đổi Model Version")
+    _sb_src_icon = {"admin_upload": "🔼", "web_train": "🖥️", "web_tune": "🎯"}
+    _sb_cur = st.session_state.get("active_model_version", "")
+    _sb_options = [m["version"] for m in _sb_versions]
+    _sb_labels  = {
+        m["version"]: (
+            f"{_sb_src_icon.get(m.get('training_source',''), '')} "
+            f"{m['version']}"
+            + (" ✅" if m["version"] == _sb_cur else "")
+        )
+        for m in _sb_versions
+    }
+    _sb_idx = _sb_options.index(_sb_cur) if _sb_cur in _sb_options else 0
+    _sb_selected = st.sidebar.selectbox(
+        "Version:",
+        options=_sb_options,
+        format_func=lambda v: _sb_labels[v],
+        index=_sb_idx,
+        key="sb_version_selector",
+        label_visibility="collapsed",
+    )
+    if _sb_selected != _sb_cur:
+        if st.sidebar.button("🔄 Load", key="sb_load_btn", use_container_width=True):
+            try:
+                _sb_payload = model_registry.load_model(_sb_selected)
+                if "promo_forecaster" in _sb_payload:
+                    _sb_fc = _sb_payload["promo_forecaster"]
+                    st.session_state.promo_forecaster = _sb_fc
+                    st.session_state.ml_model = _sb_fc.reg_model
+                    st.session_state.cls_model = _sb_fc.cls_model
+                    st.session_state.scaler = _sb_fc.reg_scaler
+                    st.session_state.feature_names = _sb_fc.feature_cols
+                    st.session_state.active_model_version = _sb_selected
+                    st.session_state.model_metrics = _sb_payload["metadata"].get("metrics", {})
+                    st.session_state.pop("forecasts", None)
+                    st.session_state.pop("train_predictions", None)
+                    st.session_state.pop("_tune_data", None)
+                    audit("switch_model_version", f"Sidebar: loaded {_sb_selected}")
+                    st.rerun()
+                else:
+                    st.sidebar.error("Version này không có PromoForecaster.")
+            except Exception as _sb_e:
+                st.sidebar.error(f"Lỗi: {_sb_e}")
+
 st.sidebar.markdown("---")
 st.sidebar.subheader("ML Model Status")
 if "promo_forecaster" in st.session_state:

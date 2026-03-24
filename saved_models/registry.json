@@ -220,8 +220,45 @@
         "approach": "Two-stage promotional forecasting"
       },
       "notes": "",
+      "is_active": false
+    },
+    {
+      "version": "v7_20260324_034503",
+      "version_num": 7,
+      "model_type": "2-Stage: Gradient Boosting + XGBoost",
+      "trained_at": "2026-03-24T03:45:03.484854",
+      "model_path": "saved_models/model_v7_20260324_034503.joblib",
+      "metrics": {
+        "test_r2": 0.4997237506080242,
+        "test_mae": 1.9909604993743508,
+        "test_rmse": 5.428308755433452,
+        "train_r2": 0.7324573550647734,
+        "train_mae": 1.3507210498797049,
+        "train_rmse": 0,
+        "cv_mean": 0,
+        "cv_std": 0,
+        "cls_f1": 0.05474329731144598,
+        "cls_precision": 0.04778379789803512,
+        "cls_recall": 0.06407563025210083,
+        "cls_accuracy": 0.6650501517139034,
+        "cls_auc": 0.4181605062747381,
+        "reg_mape": 60.37252508986791,
+        "test_cls_f1": 0.15005135813741155,
+        "test_cls_accuracy": 0.22290916679709918,
+        "test_reg_r2": -0.11580107461142197,
+        "test_reg_mae": 2.323726415439359
+      },
+      "data_info": {
+        "n_rows": 300000,
+        "n_skus": 601,
+        "n_features": 26,
+        "date_range": "2020-01-01 \u2192 2021-12-31",
+        "data_source": "SKU-level (NB1 explosion)",
+        "approach": "Two-stage promotional forecasting"
+      },
+      "notes": "",
       "is_active": true
     }
   ],
-  "active_version": "v6_20260324_032141"
+  "active_version": "v7_20260324_034503"
 }

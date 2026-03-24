@@ -198,8 +198,8 @@ sku_table = predict_sku_for_date(selected_date, sku_profile, forecasts)
 if sku_table.empty:
     st.warning("Ngày đã chọn không nằm trong khoảng dự đoán.")
 else:
-    # Filters
-    filter_col1, filter_col2 = st.columns(2)
+    # ── Bộ lọc ────────────────────────────────────────────────────────────────
+    filter_col1, filter_col2, filter_col3 = st.columns([2, 2, 1])
     with filter_col1:
         if "Style / Danh mục" in sku_table.columns:
             cats = ["— Tất cả —"] + sorted(sku_table["Style / Danh mục"].dropna().unique().tolist())
@@ -212,9 +212,21 @@ else:
             sel_region = st.selectbox("Lọc theo khu vực", regions)
             if sel_region != "— Tất cả —":
                 sku_table = sku_table[sku_table["Khu vực"] == sel_region]
+    with filter_col3:
+        only_positive = st.checkbox("Chỉ hiện SKU > 0 units", value=True,
+                                    help="Lọc ra các mã SKU có số lượng dự đoán lớn hơn 0")
+
+    # Đếm trước khi lọc theo units (để báo cho user biết bao nhiêu mã bị ẩn)
+    n_before_units_filter = len(sku_table)
+
+    # Áp dụng filter Predicted Units > 0
+    if only_positive and "Predicted Units" in sku_table.columns:
+        sku_table = sku_table[sku_table["Predicted Units"] > 0]
 
     label = "Mã SKU" if using_sku_lvl else "Nhóm sản phẩm"
-    st.subheader(f"📋 Danh sách {label} – {selected_date.strftime('%d/%m/%Y')} ({len(sku_table):,} {label})")
+    n_zero_hidden = n_before_units_filter - len(sku_table)
+    header_note = f"  —  {n_zero_hidden} mã dự đoán = 0 đã ẩn" if only_positive and n_zero_hidden > 0 else ""
+    st.subheader(f"📋 Danh sách {label} – {selected_date.strftime('%d/%m/%Y')} ({len(sku_table):,} {label}){header_note}")
     st.dataframe(sku_table, use_container_width=True)
 
     def to_excel(df: pd.DataFrame, sel_date: date, t_pred: float) -> bytes:
@@ -342,7 +354,8 @@ else:
         cat_ws = float(cat_share.loc[cat_share[category_col] == focus_cat, "share"].iloc[0]) if focus_cat in cat_share[category_col].values else 0
         cat_total_window = total_window * cat_ws
 
-        cat_sku_data["cat_share"] = cat_sku_data["_ref_sum"] / cat_sku_data["_ref_sum"].sum().replace(0, 1)
+        _cat_ref_total = cat_sku_data["_ref_sum"].sum()
+        cat_sku_data["cat_share"] = cat_sku_data["_ref_sum"] / (_cat_ref_total if _cat_ref_total > 0 else 1)
         cat_sku_data["Predicted Sales ($)"] = (cat_sku_data["cat_share"] * cat_total_window).round(2)
         cat_sku_data = cat_sku_data.rename(columns={product_col: "Mã SKU"})
         cat_sku_data = cat_sku_data.sort_values("Predicted Sales ($)", ascending=False).head(20)
